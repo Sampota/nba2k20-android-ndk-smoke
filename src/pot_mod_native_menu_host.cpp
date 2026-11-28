@@ -35,10 +35,6 @@ using NativeTextDrawFn = void (*)(void *, uint32_t, void *);
 
 static uintptr_t g_game_base = 0;
 static std::atomic<uint32_t> g_menu_install_state{0};
-static void *g_options_rows = nullptr;
-static void *g_page_descriptor = nullptr;
-static void *g_page_rows = nullptr;
-static void *g_toggle_interface = nullptr;
 
 static bool pot_mod_toggle_get_enabled(void) {
     uint32_t enabled = 0;
@@ -166,10 +162,6 @@ static bool install_native_pot_mod_menu(void) {
     __atomic_store_n(reinterpret_cast<uint32_t *>(options_descriptor + 0xB0),
                      nine_rows, __ATOMIC_RELEASE);
 
-    g_options_rows = new_options_rows;
-    g_page_descriptor = new_page_descriptor;
-    g_page_rows = new_page_rows;
-    g_toggle_interface = new_toggle_interface;
     g_menu_install_state.store(2U, std::memory_order_release);
     POT_LOGI("Native POT MOD host installed; OPTIONS rows 8->9");
     return true;
