@@ -718,3 +718,14 @@ jobs:
           name: shotmeter-v71-pot-mod-plugin-api-arm64
           path: build-android/artifacts/arm64-v8a/libshotmeter-v71.so
           if-no-files-found: error
+
+      - name: Upload POT MOD main-library host object files
+        uses: actions/upload-artifact@v4
+        with:
+          name: pot-mod-main-host-objects-arm64
+          path: |
+            build-android/CMakeFiles/pot_mod_main_host_compile_check.dir/src/pot_mod_shotmeter_loader.cpp.o
+            build-android/CMakeFiles/pot_mod_main_host_compile_check.dir/src/pot_mod_native_menu_host.cpp.o
+            include/pot_mod_shotmeter_loader.h
+            include/shotmeter_plugin_api_v1.h
+          if-no-files-found: error
