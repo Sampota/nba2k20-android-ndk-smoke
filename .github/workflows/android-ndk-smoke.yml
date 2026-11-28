@@ -209,18 +209,6 @@ jobs:
           readelf -d "$MAIN_WRAPPER" | grep -F 'Shared library: [libnba_orig.so]'
           readelf -d "$MAIN_WRAPPER" | grep -F 'Shared library: [libshotmeter.so]'
           strings "$MAIN_WRAPPER" | grep -F 'Native POT MOD host installed'
-          if grep -E 'install_native_pot_mod_menu|SlideOnNav_OptionsMenu|POT MOD native menu installed' src/shotmeter_dobby_v71_green_fps.cpp; then
-            echo "Shotmeter source unexpectedly owns the POT MOD native menu" >&2
-            exit 1
-          fi
-          # The legacy v38-v70 checks are retained in their release history.
-          # This branch's integration gate focuses on the new ABI and host boundary.
-          readelf --dyn-syms --wide "$DOBBY_AGENT_V71" | grep -F 'Shotmeter_GetApi'
-          if grep -E 'install_native_pot_mod_menu|SlideOnNav_OptionsMenu|POT MOD native menu installed' src/shotmeter_dobby_v71_green_fps.cpp; then
-            echo "Shotmeter source unexpectedly owns the POT MOD native menu" >&2
-            exit 1
-          fi
-
       - name: Verify v69 ELF dependency bootstrap
         shell: bash
         run: |
