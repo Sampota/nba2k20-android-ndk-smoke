@@ -1093,5 +1093,6 @@ target_link_options(pot_mod_main_wrapper PRIVATE
     -Wl,-soname,libnba_clean_opt.so)
 set_target_properties(pot_mod_main_wrapper PROPERTIES
     OUTPUT_NAME "nba2k20_clean_opt_potmod"
+    NO_SONAME YES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES)
