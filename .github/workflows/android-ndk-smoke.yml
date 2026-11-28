@@ -87,7 +87,7 @@ jobs:
         run: |
           SMOKE="build-android/libshotmeter_ndk_smoke.so"
           PROBE="build-android/libshotmeter_probe.so"
-          PROXY="build-android/libnba2k20_clean_opt_potmod.so"
+          PROXY="build-android/libnba2k20_clean_opt.so"
           AGENT="build-android/libshotmeter.so"
           DOBBY_AGENT="build-android/libshotmeter-v38.so"
           DOBBY_AGENT_V39="build-android/libshotmeter-v39.so"
