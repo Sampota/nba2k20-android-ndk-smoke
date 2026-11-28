@@ -1,0 +1,189 @@
+#include "pot_mod_shotmeter_loader.h"
+#include "shotmeter_plugin_api_v1.h"
+
+#include <android/log.h>
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <atomic>
+
+#define POT_LOG_TAG "PotModMainHost"
+#define POT_LOGI(...) __android_log_print(ANDROID_LOG_INFO, POT_LOG_TAG, __VA_ARGS__)
+#define POT_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, POT_LOG_TAG, __VA_ARGS__)
+
+// These offsets are relative to the clean ARM64 libnba_clean_opt.so build.
+static constexpr uintptr_t kSlideOptionsDescriptorOffset = 0x2AB3288ULL;
+static constexpr uintptr_t kOneRowMenuTemplateOffset = 0x295CE18ULL;
+static constexpr uintptr_t kGameplayToggleRowTemplateOffset = 0x273A9E0ULL;
+static constexpr uintptr_t kToggleInterfaceConstructorOffset = 0x0F3F904ULL;
+static constexpr uintptr_t kToggleValueStringFunctionOffset = 0x0E01C08ULL;
+static constexpr uintptr_t kVcTextDrawPltOffset = 0x00BC9040ULL;
+
+static constexpr size_t kMenuDescriptorBytes = 0xE0U;
+static constexpr size_t kOptionRowBytes = 0x38U;
+static constexpr size_t kSlideOptionRowStride = 0xEA8U;
+static constexpr uint32_t kPotModPageNameCrc = 0x6058305FU;
+static constexpr uint32_t kShotmeterRowNameCrc = 0x5947D8D8U;
+
+extern uint8_t SlideOnNav_OptionsMenu[];
+
+using NativeToggleCtorFn = void (*)(void *, bool (*)(void), bool (*)(void),
+                                    void (*)(void *, int32_t), bool (*)(void));
+using NativeValueStringFn = uint32_t (*)(int32_t);
+using NativeTextDrawFn = void (*)(void *, uint32_t, void *);
+
+static uintptr_t g_game_base = 0;
+static std::atomic<uint32_t> g_menu_install_state{0};
+static void *g_options_rows = nullptr;
+static void *g_page_descriptor = nullptr;
+static void *g_page_rows = nullptr;
+static void *g_toggle_interface = nullptr;
+
+static bool pot_mod_toggle_get_enabled(void) {
+    uint32_t enabled = 0;
+    return PotMod_Shotmeter_GetEnabled(&enabled) == SHOTMETER_PLUGIN_OK &&
+           enabled != 0U;
+}
+
+static bool pot_mod_toggle_increment(void) {
+    if (pot_mod_toggle_get_enabled()) return true;
+    const int32_t status = PotMod_Shotmeter_SetEnabled(1U);
+    POT_LOGI("SHOTMETER ON request status=%d", status);
+    return status == SHOTMETER_PLUGIN_OK;
+}
+
+static bool pot_mod_toggle_decrement(void) {
+    if (!pot_mod_toggle_get_enabled()) return true;
+    const int32_t status = PotMod_Shotmeter_SetEnabled(0U);
+    POT_LOGI("SHOTMETER OFF request status=%d", status);
+    return status == SHOTMETER_PLUGIN_OK;
+}
+
+static void pot_mod_toggle_draw_value(void *game_text, int32_t option_index) {
+    (void)option_index;
+    if (!game_text || g_game_base == 0) return;
+
+    uint32_t enabled = 0;
+    (void)PotMod_Shotmeter_GetEnabled(&enabled);
+    const auto get_value_string = reinterpret_cast<NativeValueStringFn>(
+        g_game_base + kToggleValueStringFunctionOffset);
+    const auto draw_text = reinterpret_cast<NativeTextDrawFn>(
+        g_game_base + kVcTextDrawPltOffset);
+    const uint32_t string_crc = get_value_string(enabled ? 1 : 0);
+    uint64_t empty_args = 0;
+    draw_text(game_text, string_crc, &empty_args);
+}
+
+static bool install_native_pot_mod_menu(void) {
+    uint32_t expected = 0;
+    if (!g_menu_install_state.compare_exchange_strong(
+            expected, 1U, std::memory_order_acq_rel))
+        return expected == 2U;
+
+    if (!g_game_base) {
+        g_menu_install_state.store(3U, std::memory_order_release);
+        return false;
+    }
+
+    auto *options_descriptor = reinterpret_cast<uint8_t *>(
+        g_game_base + kSlideOptionsDescriptorOffset);
+    auto *page_template = reinterpret_cast<const uint8_t *>(
+        g_game_base + kOneRowMenuTemplateOffset);
+    auto *row_template = reinterpret_cast<const uint8_t *>(
+        g_game_base + kGameplayToggleRowTemplateOffset);
+
+    uintptr_t old_rows_address = 0;
+    uint32_t old_count = 0;
+    memcpy(&old_rows_address, options_descriptor + 0x58,
+           sizeof(old_rows_address));
+    memcpy(&old_count, options_descriptor + 0xB0, sizeof(old_count));
+    if (!old_rows_address || old_count != 8U) {
+        POT_LOGE("OPTIONS descriptor layout mismatch: rows=%p count=%u",
+                 reinterpret_cast<void *>(old_rows_address), old_count);
+        g_menu_install_state.store(3U, std::memory_order_release);
+        return false;
+    }
+
+    auto *new_options_rows = static_cast<uint8_t *>(
+        calloc(9U, kSlideOptionRowStride));
+    auto *new_page_descriptor = static_cast<uint8_t *>(
+        calloc(1U, kMenuDescriptorBytes));
+    auto *new_page_rows = static_cast<uint8_t *>(
+        calloc(1U, kOptionRowBytes));
+    auto *new_toggle_interface = static_cast<uint8_t *>(calloc(1U, 0x38U));
+    if (!new_options_rows || !new_page_descriptor ||
+        !new_page_rows || !new_toggle_interface) {
+        free(new_options_rows);
+        free(new_page_descriptor);
+        free(new_page_rows);
+        free(new_toggle_interface);
+        g_menu_install_state.store(3U, std::memory_order_release);
+        return false;
+    }
+
+    memcpy(new_options_rows, reinterpret_cast<const void *>(old_rows_address),
+           8U * kSlideOptionRowStride);
+    memcpy(new_page_descriptor, page_template, kMenuDescriptorBytes);
+    memcpy(new_page_rows, row_template, kOptionRowBytes);
+
+    const auto toggle_ctor = reinterpret_cast<NativeToggleCtorFn>(
+        g_game_base + kToggleInterfaceConstructorOffset);
+    toggle_ctor(new_toggle_interface,
+                &pot_mod_toggle_increment,
+                &pot_mod_toggle_decrement,
+                &pot_mod_toggle_draw_value,
+                &pot_mod_toggle_get_enabled);
+
+    const uint32_t row_type = 1U;
+    const uint32_t zero_crc = 0U;
+    memcpy(new_page_rows + 0x00, &row_type, sizeof(row_type));
+    memcpy(new_page_rows + 0x04, &kShotmeterRowNameCrc,
+           sizeof(kShotmeterRowNameCrc));
+    memcpy(new_page_rows + 0x08, &zero_crc, sizeof(zero_crc));
+    memcpy(new_page_rows + 0x10, &new_toggle_interface,
+           sizeof(new_toggle_interface));
+
+    memcpy(new_page_descriptor + 0x60, &new_page_rows,
+           sizeof(new_page_rows));
+    const uint32_t one_row = 1U;
+    memcpy(new_page_descriptor + 0xB4, &one_row, sizeof(one_row));
+    memcpy(new_page_descriptor + 0x0C, &kPotModPageNameCrc,
+           sizeof(kPotModPageNameCrc));
+
+    uint8_t *pot_row = new_options_rows + 8U * kSlideOptionRowStride;
+    memcpy(pot_row, new_options_rows + 7U * kSlideOptionRowStride,
+           kSlideOptionRowStride);
+    memcpy(pot_row + 0x08, &kPotModPageNameCrc, sizeof(kPotModPageNameCrc));
+    memcpy(pot_row + 0x10, &kPotModPageNameCrc, sizeof(kPotModPageNameCrc));
+    memcpy(pot_row + 0x28, &new_page_descriptor,
+           sizeof(new_page_descriptor));
+
+    // Publish the row pointer first and raise the record count last.
+    memcpy(options_descriptor + 0x58, &new_options_rows,
+           sizeof(new_options_rows));
+    const uint32_t nine_rows = 9U;
+    __atomic_store_n(reinterpret_cast<uint32_t *>(options_descriptor + 0xB0),
+                     nine_rows, __ATOMIC_RELEASE);
+
+    g_options_rows = new_options_rows;
+    g_page_descriptor = new_page_descriptor;
+    g_page_rows = new_page_rows;
+    g_toggle_interface = new_toggle_interface;
+    g_menu_install_state.store(2U, std::memory_order_release);
+    POT_LOGI("Native POT MOD host installed; OPTIONS rows 8->9");
+    return true;
+}
+
+__attribute__((constructor))
+static void pot_mod_main_library_constructor(void) {
+    Dl_info info{};
+    if (dladdr(static_cast<void *>(&SlideOnNav_OptionsMenu), &info) == 0 ||
+        !info.dli_fbase) {
+        POT_LOGE("Cannot resolve main game ELF base for POT MOD host");
+        return;
+    }
+    g_game_base = reinterpret_cast<uintptr_t>(info.dli_fbase);
+    (void)PotMod_Shotmeter_Initialize();  // Retryable; bootstrap may still be running.
+    (void)install_native_pot_mod_menu();
+}
