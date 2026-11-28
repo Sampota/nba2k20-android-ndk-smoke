@@ -107,7 +107,7 @@ static bool install_native_pot_mod_menu(void) {
         calloc(1U, kMenuDescriptorBytes));
     auto *new_page_rows = static_cast<uint8_t *>(
         calloc(1U, kOptionRowBytes));
-    auto *new_toggle_interface = static_cast<uint8_t *>(calloc(1U, 0x38U));
+    auto *new_toggle_interface = static_cast<uint8_t *>(calloc(1U, 0x48U));
     if (!new_options_rows || !new_page_descriptor ||
         !new_page_rows || !new_toggle_interface) {
         free(new_options_rows);
