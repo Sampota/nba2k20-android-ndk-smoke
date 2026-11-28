@@ -1053,3 +1053,14 @@ set_target_properties(shotmeter_dobby_v71_green_fps_agent PROPERTIES
     NO_SONAME YES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES)
+
+# Compile-check the main-library side of the POT MOD bridge. These objects
+# are intended to be linked into libnba_clean_opt.so, not into libshotmeter.so.
+add_library(pot_mod_main_host_compile_check OBJECT
+    src/pot_mod_shotmeter_loader.cpp
+    src/pot_mod_native_menu_host.cpp)
+target_include_directories(pot_mod_main_host_compile_check PRIVATE include)
+target_compile_features(pot_mod_main_host_compile_check PRIVATE cxx_std_17)
+target_compile_options(pot_mod_main_host_compile_check PRIVATE
+    -Wall -Wextra -Werror -Wno-unused-function
+    -Wno-unused-but-set-variable -Wno-unused-parameter -fvisibility=hidden)
