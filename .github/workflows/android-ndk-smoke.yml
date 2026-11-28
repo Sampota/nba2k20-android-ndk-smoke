@@ -200,6 +200,15 @@ jobs:
           test -s "$MAIN_HOST_OBJ"
           test -s "$LOADER_OBJ"
           strings "$MAIN_HOST_OBJ" | grep -F 'OPTIONS rows 8->9'
+          MAIN_WRAPPER="build-android/libnba2k20_clean_opt.so"
+          ORIGINAL_STUB="build-android/libnba_orig.so"
+          test -s "$MAIN_WRAPPER"
+          test -s "$ORIGINAL_STUB"
+          readelf -h "$MAIN_WRAPPER" | grep -q 'Machine:.*AArch64'
+          readelf -d "$MAIN_WRAPPER" | grep -F 'Library soname: [libnba_clean_opt.so]'
+          readelf -d "$MAIN_WRAPPER" | grep -F 'Shared library: [libnba_orig.so]'
+          readelf -d "$MAIN_WRAPPER" | grep -F 'Shared library: [libshotmeter.so]'
+          strings "$MAIN_WRAPPER" | grep -F 'Native POT MOD host installed'
           readelf --dyn-syms --wide "$DOBBY_AGENT_V71" | grep -F 'shotmeter_plugin_set_enabled'
           strings "$DOBBY_AGENT_V71" | grep -F 'POT SHOTMETER'
           if strings "$DOBBY_AGENT_V71" | grep -E 'POT MOD native menu installed|SlideOnNav_OptionsMenu'; then
@@ -728,4 +737,11 @@ jobs:
             build-android/CMakeFiles/pot_mod_main_host_compile_check.dir/src/pot_mod_native_menu_host.cpp.o
             include/pot_mod_shotmeter_loader.h
             include/shotmeter_plugin_api_v1.h
+          if-no-files-found: error
+
+      - name: Upload POT MOD main-library wrapper candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: pot-mod-main-wrapper-arm64
+          path: build-android/libnba2k20_clean_opt.so
           if-no-files-found: error
