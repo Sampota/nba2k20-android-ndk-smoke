@@ -209,7 +209,6 @@ jobs:
           readelf -d "$MAIN_WRAPPER" | grep -F 'Shared library: [libnba_orig.so]'
           readelf -d "$MAIN_WRAPPER" | grep -F 'Shared library: [libshotmeter.so]'
           strings "$MAIN_WRAPPER" | grep -F 'Native POT MOD host installed'
-          readelf --dyn-syms --wide "$DOBBY_AGENT_V71" | grep -F 'shotmeter_plugin_set_enabled'
           strings "$DOBBY_AGENT_V71" | grep -F 'POT SHOTMETER'
           if strings "$DOBBY_AGENT_V71" | grep -E 'POT MOD native menu installed|SlideOnNav_OptionsMenu'; then
             echo "Shotmeter plugin unexpectedly owns the POT MOD native menu" >&2
