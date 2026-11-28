@@ -32,6 +32,7 @@ using NativeValueStringFn = uint32_t (*)(int32_t);
 using NativeTextDrawFn = void (*)(void *, uint32_t, void *);
 
 static uintptr_t g_game_base = 0;
+static void *g_original_game_handle = nullptr;
 static std::atomic<uint32_t> g_menu_install_state{0};
 
 static bool pot_mod_toggle_get_enabled(void) {
@@ -167,13 +168,33 @@ static bool install_native_pot_mod_menu(void) {
 
 __attribute__((constructor))
 static void pot_mod_main_library_constructor(void) {
-    Dl_info info{};
-    if (dladdr(reinterpret_cast<void *>(&pot_mod_main_library_constructor), &info) == 0 ||
-        !info.dli_fbase) {
-        POT_LOGE("Cannot resolve main game ELF base for POT MOD host");
+    // This wrapper's direct dependency is the untouched game core renamed
+    // to libnba_orig.so. Resolve its exported menu descriptor and derive
+    // the original game's base; all menu offsets remain relative to that ELF.
+    g_original_game_handle = dlopen("libnba_orig.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!g_original_game_handle) {
+        POT_LOGE("Original game dependency libnba_orig.so is not loaded");
         return;
     }
+
+    dlerror();
+    void *menu_descriptor = dlsym(g_original_game_handle, "SlideOnNav_OptionsMenu");
+    const char *symbol_error = dlerror();
+    if (symbol_error || !menu_descriptor) {
+        POT_LOGE("Cannot resolve SlideOnNav_OptionsMenu from original game: %s",
+                 symbol_error ? symbol_error : "null symbol");
+        return;
+    }
+
+    Dl_info info{};
+    if (dladdr(menu_descriptor, &info) == 0 || !info.dli_fbase) {
+        POT_LOGE("Cannot resolve original game ELF base from menu descriptor");
+        return;
+    }
+
     g_game_base = reinterpret_cast<uintptr_t>(info.dli_fbase);
-    (void)PotMod_Shotmeter_Initialize();  // Retryable; bootstrap may still be running.
+    POT_LOGI("Resolved original game core at base=%p",
+             reinterpret_cast<void *>(g_game_base));
+    (void)PotMod_Shotmeter_Initialize();  // Retryable; plugin bootstrap may still be running.
     (void)install_native_pot_mod_menu();
 }
