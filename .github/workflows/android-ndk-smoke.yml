@@ -82,6 +82,18 @@ jobs:
       - name: Build smoke library and read-only capture probe
         run: cmake --build build-android --config Release --parallel 2
 
+      - name: Upload POT MOD intermediate ARM64 binaries for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: pot-mod-intermediate-arm64
+          path: |
+            build-android/libnba2k20_clean_opt_potmod.so
+            build-android/libnba_orig.so
+            build-android/libshotmeter-v71.so
+            build-android/CMakeFiles/pot_mod_main_host_compile_check.dir/src/pot_mod_native_menu_host.cpp.o
+            build-android/CMakeFiles/pot_mod_main_host_compile_check.dir/src/pot_mod_shotmeter_loader.cpp.o
+          if-no-files-found: error
+
       - name: Verify ARM64 ELF files and probe exports
         shell: bash
         run: |
