@@ -17,7 +17,7 @@ static constexpr uintptr_t kSlideOptionsDescriptorOffset = 0x2AB3288ULL;
 static constexpr uintptr_t kOneRowMenuTemplateOffset = 0x295CE18ULL;
 static constexpr uintptr_t kGameplayToggleRowTemplateOffset = 0x273A9E0ULL;
 static constexpr uintptr_t kToggleInterfaceConstructorOffset = 0x0F3F904ULL;
-static constexpr uintptr_t kToggleValueStringFunctionOffset = 0x0E01C08ULL;
+static constexpr uintptr_t kToggleValueStringFunctionOffset = 0x0DFD238ULL;
 static constexpr uintptr_t kVcTextDrawPltOffset = 0x00BC9040ULL;
 
 static constexpr size_t kMenuDescriptorBytes = 0xE0U;
@@ -25,8 +25,6 @@ static constexpr size_t kOptionRowBytes = 0x38U;
 static constexpr size_t kSlideOptionRowStride = 0xEA8U;
 static constexpr uint32_t kPotModPageNameCrc = 0x6058305FU;
 static constexpr uint32_t kShotmeterRowNameCrc = 0x5947D8D8U;
-
-extern uint8_t SlideOnNav_OptionsMenu[];
 
 using NativeToggleCtorFn = void (*)(void *, bool (*)(void), bool (*)(void),
                                     void (*)(void *, int32_t), bool (*)(void));
@@ -170,7 +168,7 @@ static bool install_native_pot_mod_menu(void) {
 __attribute__((constructor))
 static void pot_mod_main_library_constructor(void) {
     Dl_info info{};
-    if (dladdr(static_cast<void *>(&SlideOnNav_OptionsMenu), &info) == 0 ||
+    if (dladdr(reinterpret_cast<void *>(&pot_mod_main_library_constructor), &info) == 0 ||
         !info.dli_fbase) {
         POT_LOGE("Cannot resolve main game ELF base for POT MOD host");
         return;
