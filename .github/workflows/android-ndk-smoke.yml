@@ -87,7 +87,7 @@ jobs:
         run: |
           SMOKE="build-android/libshotmeter_ndk_smoke.so"
           PROBE="build-android/libshotmeter_probe.so"
-          PROXY="build-android/libnba2k20_clean_opt.so"
+          PROXY="build-android/libnba2k20_clean_opt_potmod.so"
           AGENT="build-android/libshotmeter.so"
           DOBBY_AGENT="build-android/libshotmeter-v38.so"
           DOBBY_AGENT_V39="build-android/libshotmeter-v39.so"
@@ -200,7 +200,7 @@ jobs:
           test -s "$MAIN_HOST_OBJ"
           test -s "$LOADER_OBJ"
           strings "$MAIN_HOST_OBJ" | grep -F 'OPTIONS rows 8->9'
-          MAIN_WRAPPER="build-android/libnba2k20_clean_opt.so"
+          MAIN_WRAPPER="build-android/libnba2k20_clean_opt_potmod.so"
           ORIGINAL_STUB="build-android/libnba_orig.so"
           test -s "$MAIN_WRAPPER"
           test -s "$ORIGINAL_STUB"
@@ -743,5 +743,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pot-mod-main-wrapper-arm64
-          path: build-android/libnba2k20_clean_opt.so
+          path: build-android/libnba2k20_clean_opt_potmod.so
           if-no-files-found: error
