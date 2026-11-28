@@ -194,6 +194,13 @@ jobs:
           readelf --dyn-syms --wide "$AGENT" | grep -F 'Agent_OnUnload'
           readelf --dyn-syms --wide "$DOBBY_AGENT" | grep -F 'Agent_OnAttach'
           readelf --dyn-syms --wide "$DOBBY_AGENT" | grep -F 'Agent_OnUnload'
+          readelf --dyn-syms --wide "$DOBBY_AGENT_V71" | grep -F 'Shotmeter_GetApi'
+          readelf --dyn-syms --wide "$DOBBY_AGENT_V71" | grep -F 'shotmeter_plugin_set_enabled'
+          strings "$DOBBY_AGENT_V71" | grep -F 'POT SHOTMETER'
+          if strings "$DOBBY_AGENT_V71" | grep -E 'POT MOD native menu installed|SlideOnNav_OptionsMenu'; then
+            echo "Shotmeter plugin unexpectedly owns the POT MOD native menu" >&2
+            exit 1
+          fi
           readelf --dyn-syms --wide "$DOBBY_AGENT_V39" | grep -F 'Agent_OnAttach'
           readelf --dyn-syms --wide "$DOBBY_AGENT_V39" | grep -F 'Agent_OnUnload'
           readelf --dyn-syms --wide "$DOBBY_AGENT_V40" | grep -F 'Agent_OnAttach'
