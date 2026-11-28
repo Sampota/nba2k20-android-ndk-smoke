@@ -1031,7 +1031,7 @@ set_target_properties(shotmeter_dobby_v70_native_constructor_no_vm_agent PROPERT
 set(_shotmeter_dobby_v71_agent_map
     "${CMAKE_CURRENT_BINARY_DIR}/shotmeter-agent-dobby-v71.map.txt")
 file(WRITE "${_shotmeter_dobby_v71_agent_map}"
-     { global: Agent_OnAttach; Agent_OnUnload; JNI_OnLoad; shotmeter_plugin_*; Shotmeter_GetApi; local: *; };")
+    "{ global: Agent_OnAttach; Agent_OnUnload; JNI_OnLoad; shotmeter_plugin_*; Shotmeter_GetApi; local: *; };")
 add_library(shotmeter_dobby_v71_green_fps_agent
     SHARED src/shotmeter_dobby_v71_green_fps.cpp)
 target_link_libraries(shotmeter_dobby_v71_green_fps_agent PRIVATE
