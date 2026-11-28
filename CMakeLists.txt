@@ -207,7 +207,7 @@ target_compile_options(shotmeter_activity_proxy PRIVATE
     -fvisibility=hidden
 )
 set_target_properties(shotmeter_activity_proxy PROPERTIES
-    OUTPUT_NAME "nba2k20_clean_opt_potmod"
+    OUTPUT_NAME "nba2k20_clean_opt"
     C_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES
 )
@@ -1092,6 +1092,6 @@ target_link_options(pot_mod_main_wrapper PRIVATE
     -Wl,--no-undefined
     -Wl,-soname,libnba_clean_opt.so)
 set_target_properties(pot_mod_main_wrapper PROPERTIES
-    OUTPUT_NAME "nba2k20_clean_opt"
+    OUTPUT_NAME "nba2k20_clean_opt_potmod"
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES)
