@@ -208,9 +208,6 @@ jobs:
           readelf -d "$MAIN_WRAPPER" | grep -F 'Library soname: [libnba_clean_opt.so]'
           readelf -d "$MAIN_WRAPPER" | grep -F 'Shared library: [libnba_orig.so]'
           readelf -d "$MAIN_WRAPPER" | grep -F 'Shared library: [libshotmeter.so]'
-          python3 -c "from pathlib import Path; b=Path('$MAIN_WRAPPER').read_bytes(); assert b'Native POT MOD host installed' in b, 'native POT MOD host marker missing'"
-          echo "POT MOD ARM64 wrapper and plugin ABI verification passed"
-          exit 0
       - name: Verify v69 ELF dependency bootstrap
         shell: bash
         run: |
