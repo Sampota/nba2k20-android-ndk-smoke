@@ -24,17 +24,71 @@ static constexpr uintptr_t kVcTextDrawPltOffset = 0x00BC9040ULL;
 static constexpr size_t kMenuDescriptorBytes = 0xE0U;
 static constexpr size_t kOptionRowBytes = 0x38U;
 static constexpr size_t kSlideOptionRowStride = 0xEA8U;
-static constexpr uint32_t kPotModPageNameCrc = 0x6058305FU;
-static constexpr uint32_t kShotmeterRowNameCrc = 0x5947D8D8U;
+static constexpr uint32_t kPotModPageNameCrc = 0x53048095U;  // CRC32("POT MOD")
+static constexpr uint32_t kShotmeterRowNameCrc = 0x1D85C637U; // CRC32("SHOTMETER")
+
+// Native dynamic-localization entries let the stock menu draw our two labels
+// through its normal CRC lookup without editing the game's language tables.
+static constexpr uintptr_t kDynamicLocalizeConstructorOffset = 0x11001E8ULL;
+static constexpr uintptr_t kDynamicLocalizeRegisterOffset = 0x1100220ULL;
+static constexpr uintptr_t kDynamicLocalizeAddOffset = 0x110029CULL;
+static constexpr size_t kDynamicLocalizeObjectBytes = 0x100U;
 
 using NativeToggleCtorFn = void (*)(void *, bool (*)(void), bool (*)(void),
                                     void (*)(void *, int32_t), bool (*)(void));
 using NativeValueStringFn = uint32_t (*)(int32_t);
 using NativeTextDrawFn = void (*)(void *, uint32_t, void *);
+using DynamicLocalizeCtorFn = void (*)(void *);
+using DynamicLocalizeRegisterFn = void (*)(void *);
+using DynamicLocalizeAddFn = bool (*)(void *, uint32_t, const wchar_t *);
 
 static uintptr_t g_game_base = 0;
 static void *g_original_game_handle = nullptr;
 static std::atomic<uint32_t> g_menu_install_state{0};
+alignas(16) static uint8_t g_pot_mod_localize_object[kDynamicLocalizeObjectBytes]{};
+alignas(16) static uint8_t g_shotmeter_localize_object[kDynamicLocalizeObjectBytes]{};
+static const wchar_t g_pot_mod_localize_text[] = L"POT MOD";
+static const wchar_t g_shotmeter_localize_text[] = L"SHOTMETER";
+static std::atomic<uint32_t> g_localization_install_state{0};
+
+static bool install_native_dynamic_localization(void) {
+    uint32_t expected = 0;
+    if (!g_localization_install_state.compare_exchange_strong(
+            expected, 1U, std::memory_order_acq_rel))
+        return expected == 2U;
+
+    if (!g_game_base) {
+        g_localization_install_state.store(3U, std::memory_order_release);
+        return false;
+    }
+
+    const auto construct = reinterpret_cast<DynamicLocalizeCtorFn>(
+        g_game_base + kDynamicLocalizeConstructorOffset);
+    const auto register_object = reinterpret_cast<DynamicLocalizeRegisterFn>(
+        g_game_base + kDynamicLocalizeRegisterOffset);
+    const auto add_text = reinterpret_cast<DynamicLocalizeAddFn>(
+        g_game_base + kDynamicLocalizeAddOffset);
+
+    construct(g_pot_mod_localize_object);
+    register_object(g_pot_mod_localize_object);
+    if (!add_text(g_pot_mod_localize_object, kPotModPageNameCrc,
+                  g_pot_mod_localize_text)) {
+        g_localization_install_state.store(3U, std::memory_order_release);
+        return false;
+    }
+
+    construct(g_shotmeter_localize_object);
+    register_object(g_shotmeter_localize_object);
+    if (!add_text(g_shotmeter_localize_object, kShotmeterRowNameCrc,
+                  g_shotmeter_localize_text)) {
+        g_localization_install_state.store(3U, std::memory_order_release);
+        return false;
+    }
+
+    g_localization_install_state.store(2U, std::memory_order_release);
+    POT_LOGI("Registered native POT MOD and SHOTMETER localization strings");
+    return true;
+}
 
 static bool pot_mod_toggle_get_enabled(void) {
     uint32_t enabled = 0;
@@ -196,6 +250,7 @@ static void pot_mod_main_library_constructor(void) {
     g_game_base = reinterpret_cast<uintptr_t>(info.dli_fbase);
     POT_LOGI("Resolved original game core at base=%p",
              reinterpret_cast<void *>(g_game_base));
+    (void)install_native_dynamic_localization();
     (void)PotMod_Shotmeter_Initialize();  // Retryable; plugin bootstrap may still be running.
     (void)install_native_pot_mod_menu();
 }
