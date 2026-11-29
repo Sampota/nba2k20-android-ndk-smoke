@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <atomic>
+#include <pthread.h>
+#include <time.h>
 
 #define POT_LOG_TAG "PotModMainHost"
 #define POT_LOGI(...) __android_log_print(ANDROID_LOG_INFO, POT_LOG_TAG, __VA_ARGS__)
@@ -88,6 +90,48 @@ static bool install_native_dynamic_localization(void) {
     g_localization_install_state.store(2U, std::memory_order_release);
     POT_LOGI("Registered native POT MOD and SHOTMETER localization strings");
     return true;
+}
+
+static void *pot_mod_localization_worker(void *) {
+    // VCLOCALIZE's dynamic-list sentinel is initialized by the game's module
+    // startup, not by the ELF constructor. Wait for the stock VCUI dynamic
+    // entry to be linked before adding our own entries, avoiding an early
+    // write through an uninitialized list tail or racing VCUI::Init.
+    const uintptr_t list_sentinel = g_game_base + 0x32CF2F8ULL;
+    const uintptr_t vcui_localize_node = g_game_base + 0x35FF0700ULL;
+    const struct timespec pause{0, 100000000};  // 100 ms
+    for (uint32_t attempt = 0; attempt < 1200U; ++attempt) {
+        const uintptr_t head_next = __atomic_load_n(
+            reinterpret_cast<const uintptr_t *>(list_sentinel), __ATOMIC_ACQUIRE);
+        const uintptr_t head_prev = __atomic_load_n(
+            reinterpret_cast<const uintptr_t *>(list_sentinel + sizeof(uintptr_t)),
+            __ATOMIC_ACQUIRE);
+        const uintptr_t vcui_prev = __atomic_load_n(
+            reinterpret_cast<const uintptr_t *>(vcui_localize_node), __ATOMIC_ACQUIRE);
+        const uintptr_t vcui_next = __atomic_load_n(
+            reinterpret_cast<const uintptr_t *>(vcui_localize_node + sizeof(uintptr_t)),
+            __ATOMIC_ACQUIRE);
+        if (head_next == list_sentinel && head_prev == list_sentinel &&
+            vcui_prev != 0U && vcui_next != 0U &&
+            vcui_prev != vcui_localize_node && vcui_next != vcui_localize_node) {
+            (void)install_native_dynamic_localization();
+            return nullptr;
+        }
+        nanosleep(&pause, nullptr);
+    }
+    POT_LOGE("Timed out waiting for the game's native localization registry");
+    return nullptr;
+}
+
+static void start_native_dynamic_localization_worker(void) {
+    pthread_t worker{};
+    const int status = pthread_create(
+        &worker, nullptr, &pot_mod_localization_worker, nullptr);
+    if (status == 0) {
+        (void)pthread_detach(worker);
+    } else {
+        POT_LOGE("Cannot start localization worker: pthread_create=%d", status);
+    }
 }
 
 static bool pot_mod_toggle_get_enabled(void) {
@@ -250,7 +294,7 @@ static void pot_mod_main_library_constructor(void) {
     g_game_base = reinterpret_cast<uintptr_t>(info.dli_fbase);
     POT_LOGI("Resolved original game core at base=%p",
              reinterpret_cast<void *>(g_game_base));
-    (void)install_native_dynamic_localization();
+    start_native_dynamic_localization_worker();
     (void)PotMod_Shotmeter_Initialize();  // Retryable; plugin bootstrap may still be running.
     (void)install_native_pot_mod_menu();
 }
