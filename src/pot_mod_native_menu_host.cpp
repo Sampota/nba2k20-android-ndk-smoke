@@ -267,12 +267,14 @@ static bool install_native_pot_mod_menu(void) {
 
 __attribute__((constructor))
 static void pot_mod_main_library_constructor(void) {
-    // This wrapper's direct dependency is the untouched game core renamed
-    // to libnba_orig.so. Resolve its exported menu descriptor and derive
-    // the original game's base; all menu offsets remain relative to that ELF.
-    g_original_game_handle = dlopen("libnba_orig.so", RTLD_NOW | RTLD_NOLOAD);
+    // This host is injected into the original full-size game library.
+    // Resolve the already-loaded main ELF by SONAME, with its APK filename as
+    // fallback, then derive the ASLR base from the native menu descriptor.
+    g_original_game_handle = dlopen("libnba_clean_opt.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!g_original_game_handle)
+        g_original_game_handle = dlopen("libnba2k20_clean_opt.so", RTLD_NOW | RTLD_NOLOAD);
     if (!g_original_game_handle) {
-        POT_LOGE("Original game dependency libnba_orig.so is not loaded");
+        POT_LOGE("Original main game library is not loaded");
         return;
     }
 
@@ -280,7 +282,7 @@ static void pot_mod_main_library_constructor(void) {
     void *menu_descriptor = dlsym(g_original_game_handle, "SlideOnNav_OptionsMenu");
     const char *symbol_error = dlerror();
     if (symbol_error || !menu_descriptor) {
-        POT_LOGE("Cannot resolve SlideOnNav_OptionsMenu from original game: %s",
+        POT_LOGE("Cannot resolve SlideOnNav_OptionsMenu from main game: %s",
                  symbol_error ? symbol_error : "null symbol");
         return;
     }
