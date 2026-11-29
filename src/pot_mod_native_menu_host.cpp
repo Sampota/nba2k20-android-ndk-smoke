@@ -111,7 +111,7 @@ static void *pot_mod_localization_worker(void *) {
         const uintptr_t vcui_next = __atomic_load_n(
             reinterpret_cast<const uintptr_t *>(vcui_localize_node + sizeof(uintptr_t)),
             __ATOMIC_ACQUIRE);
-        if (head_next == list_sentinel && head_prev == list_sentinel &&
+        if (head_next != 0U && head_prev != 0U &&
             vcui_prev != 0U && vcui_next != 0U &&
             vcui_prev != vcui_localize_node && vcui_next != vcui_localize_node) {
             (void)install_native_dynamic_localization();
