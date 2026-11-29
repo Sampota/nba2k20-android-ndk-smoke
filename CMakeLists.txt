@@ -1063,7 +1063,8 @@ target_include_directories(pot_mod_main_host_compile_check PRIVATE include)
 target_compile_features(pot_mod_main_host_compile_check PRIVATE cxx_std_17)
 target_compile_options(pot_mod_main_host_compile_check PRIVATE
     -Wall -Wextra -Werror -Wno-unused-function
-    -Wno-unused-but-set-variable -Wno-unused-parameter -fvisibility=hidden)
+    -Wno-unused-but-set-variable -Wno-unused-parameter
+    -mno-outline-atomics -fvisibility=hidden)
 
 # The main mod library is a small wrapper that owns POT MOD. It retains the
 # existing game ELF as libnba_orig.so (the APK patcher renames the original
@@ -1082,7 +1083,8 @@ target_include_directories(pot_mod_main_wrapper PRIVATE include)
 target_compile_features(pot_mod_main_wrapper PRIVATE cxx_std_17)
 target_compile_options(pot_mod_main_wrapper PRIVATE
     -Wall -Wextra -Werror -Wno-unused-function
-    -Wno-unused-but-set-variable -Wno-unused-parameter -fvisibility=hidden)
+    -Wno-unused-but-set-variable -Wno-unused-parameter
+    -mno-outline-atomics -fvisibility=hidden)
 target_link_libraries(pot_mod_main_wrapper PRIVATE
     pot_mod_original_dependency_stub
     shotmeter_dobby_v71_green_fps_agent
