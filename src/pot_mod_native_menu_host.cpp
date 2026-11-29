@@ -17,7 +17,8 @@ static constexpr uintptr_t kSlideOptionsDescriptorOffset = 0x2AB3288ULL;
 static constexpr uintptr_t kOneRowMenuTemplateOffset = 0x295CE18ULL;
 static constexpr uintptr_t kGameplayToggleRowTemplateOffset = 0x273A9E0ULL;
 static constexpr uintptr_t kToggleInterfaceConstructorOffset = 0x0F3F904ULL;
-static constexpr uintptr_t kToggleValueStringFunctionOffset = 0x0DFD238ULL;
+// Returns the game's localized OFF/ON value string for a boolean setting.
+static constexpr uintptr_t kToggleValueStringFunctionOffset = 0x0DFCEA0ULL;
 static constexpr uintptr_t kVcTextDrawPltOffset = 0x00BC9040ULL;
 
 static constexpr size_t kMenuDescriptorBytes = 0xE0U;
