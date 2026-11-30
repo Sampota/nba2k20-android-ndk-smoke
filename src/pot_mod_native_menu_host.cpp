@@ -97,8 +97,19 @@ static void *pot_mod_localization_worker(void *) {
     // startup, not by the ELF constructor. Wait for the stock VCUI dynamic
     // entry to be linked before adding our own entries, avoiding an early
     // write through an uninitialized list tail or racing VCUI::Init.
+    // VCLocalize() returns ELF VA 0x32CF2D8; its list sentinel is +0x20.
+    // VCUI::Init() registers the stock VCUILOCALIZE_DYNAMIC at ELF VA 0x35FF700
+    // (verified from 0x10F1960: ADRP 0x35FF000; ADD #0x700).
+    static constexpr uintptr_t kMappedImageEndOffset = 0x0447DE90ULL;
     const uintptr_t list_sentinel = g_game_base + 0x32CF2F8ULL;
-    const uintptr_t vcui_localize_node = g_game_base + 0x35FF0700ULL;
+    const uintptr_t vcui_localize_node = g_game_base + 0x35FF700ULL;
+    const uintptr_t mapped_end = g_game_base + kMappedImageEndOffset;
+    if (list_sentinel + 2U * sizeof(uintptr_t) > mapped_end ||
+        vcui_localize_node + 2U * sizeof(uintptr_t) > mapped_end) {
+        POT_LOGE("Localization node is outside the main ELF mapping; worker disabled");
+        g_localization_install_state.store(3U, std::memory_order_release);
+        return nullptr;
+    }
     const struct timespec pause{0, 100000000};  // 100 ms
     for (uint32_t attempt = 0; attempt < 1200U; ++attempt) {
         const uintptr_t head_next = __atomic_load_n(
