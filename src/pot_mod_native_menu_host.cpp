@@ -26,15 +26,17 @@ static constexpr uintptr_t kVcTextDrawPltOffset = 0x00BC9040ULL;
 
 static constexpr size_t kMenuDescriptorBytes = 0xE0U;
 static constexpr size_t kOptionRowBytes = 0x38U;
-// SlideOnNav_OptionsMenu is the actual OPTIONS page. It has eight outer
-// records with a 0xEA8 stride. The first 3D/video-settings entry is row 0.
+// SlideOnNav_OptionsMenu is the visible OPTIONS list. Its first five rows
+// match the five visible entries; VIDEO SETTINGS is row 4.
 static constexpr size_t kOptionsMenuRowStride = 0xEA8U;
 static constexpr uint32_t kOptionsMenuExpectedRowCount = 8U;
-static constexpr size_t kVideoSettingsRowIndex = 0U;
+static constexpr size_t kVideoSettingsRowIndex = 4U;
 static constexpr size_t kActionRowTemplateIndex = 5U;
-static constexpr uint32_t kVideoSettingsRowType = 4U;
-static constexpr uint32_t kVideoSettingsRowNameCrc = 0xC52801CEU;
-static constexpr uintptr_t kVideoSettingsRowGateOffset = 0x19A0DE4ULL;
+static constexpr uint32_t kVideoSettingsRowType = 3U;
+static constexpr uint32_t kVideoSettingsRowNameCrc = 0x8E0F42B3U;
+static constexpr uintptr_t kVideoSettingsRowGateOffset = 0x19A0FCCULL;
+static constexpr uintptr_t kVideoSettingsActionOffset = 0x19A108CULL;
+static constexpr uintptr_t kVideoSettingsPreFunctionOffset = 0x19A0F6CULL;
 static constexpr uint32_t kPotModActionRowType = 5U;
 static constexpr size_t kOptionsActivateCallbackOffset = 0xE58U;
 static constexpr uint32_t kPotModPageNameCrc = 0x53048095U;  // CRC32("POT MOD")
@@ -312,10 +314,17 @@ static bool install_native_pot_mod_menu(void) {
            sizeof(video_row_name_crc));
     memcpy(&video_row_gate, video_row + 0xE38, sizeof(video_row_gate));
 
-    // Strict build fingerprint: refuse to touch another menu table.
+    // Strict build fingerprint: visible VIDEO SETTINGS must be row 4 and
+    // its native setup, gate, and activation callbacks must match the clean ELF.
+    uintptr_t video_row_action = 0;
+    uintptr_t video_row_pre_function = 0;
+    memcpy(&video_row_action, video_row + 0xE58, sizeof(video_row_action));
+    memcpy(&video_row_pre_function, video_row + 0xE30, sizeof(video_row_pre_function));
     if (video_row_type != kVideoSettingsRowType ||
         video_row_name_crc != kVideoSettingsRowNameCrc ||
-        video_row_gate != g_game_base + kVideoSettingsRowGateOffset) {
+        video_row_gate != g_game_base + kVideoSettingsRowGateOffset ||
+        video_row_action != g_game_base + kVideoSettingsActionOffset ||
+        video_row_pre_function != g_game_base + kVideoSettingsPreFunctionOffset) {
         POT_LOGE("VIDEO SETTINGS anchor mismatch: type=%u name_crc=%08x gate=%p",
                  video_row_type, video_row_name_crc,
                  reinterpret_cast<void *>(video_row_gate));
@@ -381,7 +390,7 @@ static bool install_native_pot_mod_menu(void) {
            sizeof(new_row_count));
 
     g_menu_install_state.store(2U, std::memory_order_release);
-    POT_LOGI("Installed POT MOD in OPTIONS immediately after VIDEO SETTINGS row 0; count=%u",
+    POT_LOGI("Installed POT MOD in OPTIONS immediately after VIDEO SETTINGS row 4; count=%u",
              new_row_count);
     return true;
 }
