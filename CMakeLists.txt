@@ -1066,9 +1066,10 @@ target_compile_options(pot_mod_main_host_compile_check PRIVATE
     -Wno-unused-but-set-variable -Wno-unused-parameter
     -mno-outline-atomics -fvisibility=hidden)
 
-# The main mod library is a small wrapper that owns POT MOD. It retains the
-# existing game ELF as libnba_orig.so (the APK patcher renames the original
-# SONAME), and keeps the shotmeter plugin as an independent dependency.
+# The manifest-selected main library is a small POT MOD host wrapper. The
+# untouched game ELF is packaged as libnba_orig.so and remains a DT_NEEDED
+# dependency; the wrapper forwards NativeActivity/JNI startup to that ELF.
+# Shotmeter remains a separate API-v1 plugin dependency.
 add_library(pot_mod_original_dependency_stub SHARED
     src/pot_mod_original_dependency_stub.c)
 target_link_options(pot_mod_original_dependency_stub PRIVATE
@@ -1078,7 +1079,8 @@ set_target_properties(pot_mod_original_dependency_stub PROPERTIES
 
 add_library(pot_mod_main_wrapper SHARED
     src/pot_mod_shotmeter_loader.cpp
-    src/pot_mod_native_menu_host.cpp)
+    src/pot_mod_native_menu_host.cpp
+    src/pot_mod_native_activity_forwarder.c)
 target_include_directories(pot_mod_main_wrapper PRIVATE include)
 target_compile_features(pot_mod_main_wrapper PRIVATE cxx_std_17)
 target_compile_options(pot_mod_main_wrapper PRIVATE
@@ -1094,7 +1096,7 @@ target_link_options(pot_mod_main_wrapper PRIVATE
     -Wl,--no-undefined
     -Wl,-soname,libnba_clean_opt.so)
 set_target_properties(pot_mod_main_wrapper PROPERTIES
-    OUTPUT_NAME "nba2k20_clean_opt_potmod"
+    OUTPUT_NAME "nba2k20_clean_opt"
     NO_SONAME YES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES)
