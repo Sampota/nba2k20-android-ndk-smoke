@@ -15,17 +15,24 @@
 #define POT_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, POT_LOG_TAG, __VA_ARGS__)
 
 // These offsets are relative to the clean ARM64 libnba_clean_opt.so build.
-static constexpr uintptr_t kSlideOptionsDescriptorOffset = 0x2AB3288ULL;
+static constexpr uintptr_t kSlideMainMenuDescriptorOffset = 0x2AA6EC0ULL;
 static constexpr uintptr_t kOneRowMenuTemplateOffset = 0x295CE18ULL;
 static constexpr uintptr_t kGameplayToggleRowTemplateOffset = 0x273A9E0ULL;
 static constexpr uintptr_t kToggleInterfaceConstructorOffset = 0x0F3F904ULL;
+static constexpr uintptr_t kProcessPushToOffset = 0x0F47384ULL;
 // Returns the game's localized OFF/ON value string for a boolean setting.
 static constexpr uintptr_t kToggleValueStringFunctionOffset = 0x0DFCEA0ULL;
 static constexpr uintptr_t kVcTextDrawPltOffset = 0x00BC9040ULL;
 
 static constexpr size_t kMenuDescriptorBytes = 0xE0U;
 static constexpr size_t kOptionRowBytes = 0x38U;
-static constexpr size_t kSlideOptionRowStride = 0xEA8U;
+static constexpr size_t kMainMenuRowStride = 0xEA8U;
+static constexpr size_t kMainMenuOptionsRowIndex = 1U;
+static constexpr uint32_t kMainMenuExpectedRowCount = 5U;
+static constexpr uint32_t kMainMenuOptionsRowType = 5U;
+static constexpr size_t kMainMenuSubitemTableOffset = 0x48U;
+static constexpr size_t kSubitemStride = 0x38U;
+static constexpr size_t kPotModSubitemIndex = 5U;
 static constexpr uint32_t kPotModPageNameCrc = 0x53048095U;  // CRC32("POT MOD")
 static constexpr uint32_t kShotmeterRowNameCrc = 0x1D85C637U; // CRC32("SHOTMETER")
 
@@ -43,10 +50,15 @@ using NativeTextDrawFn = void (*)(void *, uint32_t, void *);
 using DynamicLocalizeCtorFn = void (*)(void *);
 using DynamicLocalizeRegisterFn = void (*)(void *);
 using DynamicLocalizeAddFn = bool (*)(void *, uint32_t, const wchar_t *);
+using ProcessPushToFn = void (*)(void *, const void *);
+using NativeSubitemActivateFn = bool (*)(void *, void *);
 
 static uintptr_t g_game_base = 0;
 static void *g_original_game_handle = nullptr;
 static std::atomic<uint32_t> g_menu_install_state{0};
+static uint8_t *g_pot_mod_page_descriptor = nullptr;
+static uint8_t *g_pot_mod_page_rows = nullptr;
+static uint8_t *g_pot_mod_toggle_interface = nullptr;
 alignas(16) static uint8_t g_pot_mod_localize_object[kDynamicLocalizeObjectBytes]{};
 alignas(16) static uint8_t g_shotmeter_localize_object[kDynamicLocalizeObjectBytes]{};
 static const wchar_t g_pot_mod_localize_text[] = L"POT MOD";
@@ -125,7 +137,8 @@ static void *pot_mod_localization_worker(void *) {
         if (head_next != 0U && head_prev != 0U &&
             vcui_prev != 0U && vcui_next != 0U &&
             vcui_prev != vcui_localize_node && vcui_next != vcui_localize_node) {
-            (void)install_native_dynamic_localization();
+            if (install_native_dynamic_localization())
+                (void)install_native_pot_mod_menu();
             return nullptr;
         }
         nanosleep(&pause, nullptr);
@@ -180,61 +193,36 @@ static void pot_mod_toggle_draw_value(void *game_text, int32_t option_index) {
     draw_text(game_text, string_crc, &empty_args);
 }
 
-static bool install_native_pot_mod_menu(void) {
-    uint32_t expected = 0;
-    if (!g_menu_install_state.compare_exchange_strong(
-            expected, 1U, std::memory_order_acq_rel))
-        return expected == 2U;
+static bool build_native_pot_mod_page(void) {
+    if (g_pot_mod_page_descriptor && g_pot_mod_page_rows &&
+        g_pot_mod_toggle_interface)
+        return true;
+    if (!g_game_base) return false;
 
-    if (!g_game_base) {
-        g_menu_install_state.store(3U, std::memory_order_release);
-        return false;
-    }
-
-    auto *options_descriptor = reinterpret_cast<uint8_t *>(
-        g_game_base + kSlideOptionsDescriptorOffset);
     auto *page_template = reinterpret_cast<const uint8_t *>(
         g_game_base + kOneRowMenuTemplateOffset);
     auto *row_template = reinterpret_cast<const uint8_t *>(
         g_game_base + kGameplayToggleRowTemplateOffset);
 
-    uintptr_t old_rows_address = 0;
-    uint32_t old_count = 0;
-    memcpy(&old_rows_address, options_descriptor + 0x58,
-           sizeof(old_rows_address));
-    memcpy(&old_count, options_descriptor + 0xB0, sizeof(old_count));
-    if (!old_rows_address || old_count != 8U) {
-        POT_LOGE("OPTIONS descriptor layout mismatch: rows=%p count=%u",
-                 reinterpret_cast<void *>(old_rows_address), old_count);
-        g_menu_install_state.store(3U, std::memory_order_release);
-        return false;
-    }
-
-    auto *new_options_rows = static_cast<uint8_t *>(
-        calloc(9U, kSlideOptionRowStride));
-    auto *new_page_descriptor = static_cast<uint8_t *>(
+    auto *page_descriptor = static_cast<uint8_t *>(
         calloc(1U, kMenuDescriptorBytes));
-    auto *new_page_rows = static_cast<uint8_t *>(
+    auto *page_rows = static_cast<uint8_t *>(
         calloc(1U, kOptionRowBytes));
-    auto *new_toggle_interface = static_cast<uint8_t *>(calloc(1U, 0x48U));
-    if (!new_options_rows || !new_page_descriptor ||
-        !new_page_rows || !new_toggle_interface) {
-        free(new_options_rows);
-        free(new_page_descriptor);
-        free(new_page_rows);
-        free(new_toggle_interface);
-        g_menu_install_state.store(3U, std::memory_order_release);
+    auto *toggle_interface = static_cast<uint8_t *>(calloc(1U, 0x48U));
+    if (!page_descriptor || !page_rows || !toggle_interface) {
+        free(page_descriptor);
+        free(page_rows);
+        free(toggle_interface);
+        POT_LOGE("Cannot allocate POT MOD page objects");
         return false;
     }
 
-    memcpy(new_options_rows, reinterpret_cast<const void *>(old_rows_address),
-           8U * kSlideOptionRowStride);
-    memcpy(new_page_descriptor, page_template, kMenuDescriptorBytes);
-    memcpy(new_page_rows, row_template, kOptionRowBytes);
+    memcpy(page_descriptor, page_template, kMenuDescriptorBytes);
+    memcpy(page_rows, row_template, kOptionRowBytes);
 
     const auto toggle_ctor = reinterpret_cast<NativeToggleCtorFn>(
         g_game_base + kToggleInterfaceConstructorOffset);
-    toggle_ctor(new_toggle_interface,
+    toggle_ctor(toggle_interface,
                 &pot_mod_toggle_increment,
                 &pot_mod_toggle_decrement,
                 &pot_mod_toggle_draw_value,
@@ -242,37 +230,98 @@ static bool install_native_pot_mod_menu(void) {
 
     const uint32_t row_type = 1U;
     const uint32_t zero_crc = 0U;
-    memcpy(new_page_rows + 0x00, &row_type, sizeof(row_type));
-    memcpy(new_page_rows + 0x04, &kShotmeterRowNameCrc,
+    memcpy(page_rows + 0x00, &row_type, sizeof(row_type));
+    memcpy(page_rows + 0x04, &kShotmeterRowNameCrc,
            sizeof(kShotmeterRowNameCrc));
-    memcpy(new_page_rows + 0x08, &zero_crc, sizeof(zero_crc));
-    memcpy(new_page_rows + 0x10, &new_toggle_interface,
-           sizeof(new_toggle_interface));
+    memcpy(page_rows + 0x08, &zero_crc, sizeof(zero_crc));
+    memcpy(page_rows + 0x10, &toggle_interface, sizeof(toggle_interface));
 
-    memcpy(new_page_descriptor + 0x60, &new_page_rows,
-           sizeof(new_page_rows));
+    memcpy(page_descriptor + 0x60, &page_rows, sizeof(page_rows));
     const uint32_t one_row = 1U;
-    memcpy(new_page_descriptor + 0xB4, &one_row, sizeof(one_row));
-    memcpy(new_page_descriptor + 0x0C, &kPotModPageNameCrc,
+    memcpy(page_descriptor + 0xB4, &one_row, sizeof(one_row));
+    memcpy(page_descriptor + 0x0C, &kPotModPageNameCrc,
            sizeof(kPotModPageNameCrc));
 
-    uint8_t *pot_row = new_options_rows + 8U * kSlideOptionRowStride;
-    memcpy(pot_row, new_options_rows + 7U * kSlideOptionRowStride,
-           kSlideOptionRowStride);
-    memcpy(pot_row + 0x08, &kPotModPageNameCrc, sizeof(kPotModPageNameCrc));
-    memcpy(pot_row + 0x10, &kPotModPageNameCrc, sizeof(kPotModPageNameCrc));
-    memcpy(pot_row + 0x28, &new_page_descriptor,
-           sizeof(new_page_descriptor));
+    // These allocations intentionally live for the process lifetime because
+    // Process_PushTo stores the MENU pointer on the native process stack.
+    g_pot_mod_page_descriptor = page_descriptor;
+    g_pot_mod_page_rows = page_rows;
+    g_pot_mod_toggle_interface = toggle_interface;
+    POT_LOGI("Built native one-row POT MOD page");
+    return true;
+}
 
-    // Publish the row pointer first and raise the record count last.
-    memcpy(options_descriptor + 0x58, &new_options_rows,
-           sizeof(new_options_rows));
-    const uint32_t nine_rows = 9U;
-    __atomic_store_n(reinterpret_cast<uint32_t *>(options_descriptor + 0xB0),
-                     nine_rows, __ATOMIC_RELEASE);
+static bool pot_mod_open_page(void *process_instance, void *subitem) {
+    (void)subitem;
+    if (!process_instance || !g_game_base ||
+        !g_pot_mod_page_descriptor)
+        return false;
+
+    const auto push_to = reinterpret_cast<ProcessPushToFn>(
+        g_game_base + kProcessPushToOffset);
+    push_to(process_instance, g_pot_mod_page_descriptor);
+    POT_LOGI("POT MOD page pushed through native Process_PushTo");
+    // The page has already been pushed. Return false so the navigation
+    // selector does not continue processing the original subitem.
+    return false;
+}
+
+static bool install_native_pot_mod_menu(void) {
+    uint32_t expected = 0;
+    if (!g_menu_install_state.compare_exchange_strong(
+            expected, 1U, std::memory_order_acq_rel))
+        return expected == 2U;
+
+    if (!g_game_base || !build_native_pot_mod_page()) {
+        POT_LOGE("Cannot prepare the native POT MOD page");
+        g_menu_install_state.store(3U, std::memory_order_release);
+        return false;
+    }
+
+    auto *main_menu_descriptor = reinterpret_cast<uint8_t *>(
+        g_game_base + kSlideMainMenuDescriptorOffset);
+    uintptr_t rows_address = 0;
+    uint32_t row_count = 0;
+    memcpy(&rows_address, main_menu_descriptor + 0x58,
+           sizeof(rows_address));
+    memcpy(&row_count, main_menu_descriptor + 0xB0,
+           sizeof(row_count));
+    if (!rows_address || row_count != kMainMenuExpectedRowCount) {
+        POT_LOGE("Main menu descriptor mismatch: rows=%p count=%u",
+                 reinterpret_cast<void *>(rows_address), row_count);
+        g_menu_install_state.store(3U, std::memory_order_release);
+        return false;
+    }
+
+    auto *options_row = reinterpret_cast<uint8_t *>(rows_address) +
+        kMainMenuOptionsRowIndex * kMainMenuRowStride;
+    uint32_t options_row_type = 0;
+    memcpy(&options_row_type, options_row, sizeof(options_row_type));
+    if (options_row_type != kMainMenuOptionsRowType) {
+        POT_LOGE("2K NAV OPTIONS row type mismatch: got=%u",
+                 options_row_type);
+        g_menu_install_state.store(3U, std::memory_order_release);
+        return false;
+    }
+
+    auto *pot_mod_subitem = options_row + kMainMenuSubitemTableOffset +
+        kPotModSubitemIndex * kSubitemStride;
+    for (size_t i = 0; i < kSubitemStride; ++i) {
+        if (pot_mod_subitem[i] != 0U) {
+            POT_LOGE("2K NAV OPTIONS nested slot %u is not empty",
+                     static_cast<unsigned>(kPotModSubitemIndex));
+            g_menu_install_state.store(3U, std::memory_order_release);
+            return false;
+        }
+    }
+
+    const NativeSubitemActivateFn activate = &pot_mod_open_page;
+    const uint32_t label_crc = kPotModPageNameCrc;
+    memcpy(pot_mod_subitem + 0x08, &activate, sizeof(activate));
+    memcpy(pot_mod_subitem + 0x20, &label_crc, sizeof(label_crc));
 
     g_menu_install_state.store(2U, std::memory_order_release);
-    POT_LOGI("Native POT MOD host installed; OPTIONS rows 8->9");
+    POT_LOGI("Installed POT MOD as 2K NAV OPTIONS nested subitem slot 5");
     return true;
 }
 
@@ -290,10 +339,10 @@ static void pot_mod_main_library_constructor(void) {
     }
 
     dlerror();
-    void *menu_descriptor = dlsym(g_original_game_handle, "SlideOnNav_OptionsMenu");
+    void *menu_descriptor = dlsym(g_original_game_handle, "SlideOnNav_MainMenu");
     const char *symbol_error = dlerror();
     if (symbol_error || !menu_descriptor) {
-        POT_LOGE("Cannot resolve SlideOnNav_OptionsMenu from main game: %s",
+        POT_LOGE("Cannot resolve SlideOnNav_MainMenu from main game: %s",
                  symbol_error ? symbol_error : "null symbol");
         return;
     }
@@ -309,5 +358,4 @@ static void pot_mod_main_library_constructor(void) {
              reinterpret_cast<void *>(g_game_base));
     start_native_dynamic_localization_worker();
     (void)PotMod_Shotmeter_Initialize();  // Retryable; plugin bootstrap may still be running.
-    (void)install_native_pot_mod_menu();
 }
