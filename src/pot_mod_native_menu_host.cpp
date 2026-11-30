@@ -113,6 +113,35 @@ static bool install_native_dynamic_localization(void) {
 
 static bool install_native_pot_mod_menu(void);
 
+static void *pot_mod_menu_install_worker(void *) {
+    const struct timespec pause{1, 0};
+    for (uint32_t attempt = 0; attempt < 180U; ++attempt) {
+        if (install_native_pot_mod_menu()) {
+            POT_LOGI("Native POT MOD menu installed by retry worker at attempt=%u",
+                     attempt + 1U);
+            return nullptr;
+        }
+        if ((attempt % 15U) == 14U) {
+            POT_LOGI("POT MOD menu still waiting for OPTIONS descriptor (attempt=%u)",
+                     attempt + 1U);
+        }
+        nanosleep(&pause, nullptr);
+    }
+    POT_LOGE("POT MOD menu retry worker timed out after 180 attempts");
+    return nullptr;
+}
+
+static void start_native_menu_install_worker(void) {
+    pthread_t worker{};
+    const int status = pthread_create(
+        &worker, nullptr, &pot_mod_menu_install_worker, nullptr);
+    if (status == 0) {
+        (void)pthread_detach(worker);
+    } else {
+        POT_LOGE("Cannot start POT MOD menu retry worker: pthread_create=%d", status);
+    }
+}
+
 static void *pot_mod_localization_worker(void *) {
     // VCLOCALIZE's dynamic-list sentinel is initialized by the game's module
     // startup, not by the ELF constructor. Wait for the stock VCUI dynamic
@@ -146,8 +175,10 @@ static void *pot_mod_localization_worker(void *) {
         if (head_next != 0U && head_prev != 0U &&
             vcui_prev != 0U && vcui_next != 0U &&
             vcui_prev != vcui_localize_node && vcui_next != vcui_localize_node) {
-            if (install_native_dynamic_localization())
+            if (install_native_dynamic_localization()) {
+                POT_LOGI("Native localization is ready");
                 (void)install_native_pot_mod_menu();
+            }
             return nullptr;
         }
         nanosleep(&pause, nullptr);
@@ -284,7 +315,7 @@ static bool install_native_pot_mod_menu(void) {
     if (!g_game_base || !g_options_menu_descriptor ||
         !build_native_pot_mod_page()) {
         POT_LOGE("Cannot prepare native POT MOD page or OPTIONS descriptor");
-        g_menu_install_state.store(3U, std::memory_order_release);
+        g_menu_install_state.store(0U, std::memory_order_release);
         return false;
     }
 
@@ -299,7 +330,7 @@ static bool install_native_pot_mod_menu(void) {
         POT_LOGE("OPTIONS descriptor mismatch: rows=%p count=%u",
                  reinterpret_cast<void *>(original_rows_address),
                  original_row_count);
-        g_menu_install_state.store(3U, std::memory_order_release);
+        g_menu_install_state.store(0U, std::memory_order_release);
         return false;
     }
 
@@ -330,7 +361,7 @@ static bool install_native_pot_mod_menu(void) {
                  reinterpret_cast<void *>(video_row_gate),
                  reinterpret_cast<void *>(video_row_action),
                  reinterpret_cast<void *>(video_row_pre_function));
-        g_menu_install_state.store(3U, std::memory_order_release);
+        g_menu_install_state.store(0U, std::memory_order_release);
         return false;
     }
 
@@ -341,7 +372,7 @@ static bool install_native_pot_mod_menu(void) {
     if (action_template_type != kPotModActionRowType) {
         POT_LOGE("POT MOD action-row template mismatch: type=%u",
                  action_template_type);
-        g_menu_install_state.store(3U, std::memory_order_release);
+        g_menu_install_state.store(0U, std::memory_order_release);
         return false;
     }
 
@@ -350,7 +381,7 @@ static bool install_native_pot_mod_menu(void) {
         calloc(new_row_count, kOptionsMenuRowStride));
     if (!new_rows) {
         POT_LOGE("Cannot allocate expanded OPTIONS row table");
-        g_menu_install_state.store(3U, std::memory_order_release);
+        g_menu_install_state.store(0U, std::memory_order_release);
         return false;
     }
 
@@ -415,6 +446,14 @@ void PotMod_MainLibraryStartup(void) {
              reinterpret_cast<void *>(g_game_base),
              reinterpret_cast<void *>(g_options_menu_descriptor));
 
+    POT_LOGI("POT MOD main-library startup reached; attempting menu before UI creation");
+    const bool installed_immediately = install_native_pot_mod_menu();
+    POT_LOGI("POT MOD immediate menu installation result=%u",
+             installed_immediately ? 1U : 0U);
+    if (!installed_immediately)
+        start_native_menu_install_worker();
+
     start_native_dynamic_localization_worker();
-    (void)PotMod_Shotmeter_Initialize();
+    const int32_t plugin_status = PotMod_Shotmeter_Initialize();
+    POT_LOGI("Shotmeter plugin initialization request status=%d", plugin_status);
 }
