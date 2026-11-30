@@ -207,7 +207,7 @@ target_compile_options(shotmeter_activity_proxy PRIVATE
     -fvisibility=hidden
 )
 set_target_properties(shotmeter_activity_proxy PROPERTIES
-    OUTPUT_NAME "nba2k20_clean_opt"
+    OUTPUT_NAME "nba2k20_clean_opt_proxy"
     C_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES
 )
