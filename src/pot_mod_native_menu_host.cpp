@@ -329,12 +329,12 @@ static bool install_native_pot_mod_menu(void) {
 
 __attribute__((constructor))
 static void pot_mod_main_library_constructor(void) {
-    // This host is injected into the original full-size game library.
-    // Resolve the already-loaded main ELF by SONAME, with its APK filename as
-    // fallback, then derive the ASLR base from the native menu descriptor.
-    g_original_game_handle = dlopen("libnba_clean_opt.so", RTLD_NOW | RTLD_NOLOAD);
+    // This host runs in the manifest-selected main wrapper. The untouched
+    // game ELF is a DT_NEEDED dependency named libnba_orig.so; resolve that
+    // ELF, then derive its ASLR base from the exported native menu descriptor.
+    g_original_game_handle = dlopen("libnba_orig.so", RTLD_NOW | RTLD_NOLOAD);
     if (!g_original_game_handle)
-        g_original_game_handle = dlopen("libnba2k20_clean_opt.so", RTLD_NOW | RTLD_NOLOAD);
+        g_original_game_handle = dlopen("libnba_orig.so", RTLD_NOW | RTLD_LOCAL);
     if (!g_original_game_handle) {
         POT_LOGE("Original main game library is not loaded");
         return;
