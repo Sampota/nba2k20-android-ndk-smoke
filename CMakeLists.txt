@@ -196,9 +196,6 @@ set_target_properties(shotmeter_probe PROPERTIES
 
 add_library(shotmeter_activity_proxy SHARED src/activity_proxy.c)
 target_include_directories(shotmeter_activity_proxy PRIVATE src)
-target_link_options(shotmeter_activity_proxy PRIVATE
-    -Wl,-soname,libnba2k20_clean_opt.so
-)
 target_link_libraries(shotmeter_activity_proxy PRIVATE
     shotmeter_probe
     ${android_log}
