@@ -104,6 +104,8 @@ static bool install_native_dynamic_localization(void) {
     return true;
 }
 
+static bool install_native_pot_mod_menu(void);
+
 static void *pot_mod_localization_worker(void *) {
     // VCLOCALIZE's dynamic-list sentinel is initialized by the game's module
     // startup, not by the ELF constructor. Wait for the stock VCUI dynamic
