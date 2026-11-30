@@ -87,7 +87,7 @@ jobs:
         with:
           name: pot-mod-intermediate-arm64
           path: |
-            build-android/libnba2k20_clean_opt_potmod.so
+            build-android/libnba2k20_clean_opt.so
             build-android/libnba_orig.so
             build-android/libshotmeter-v71.so
             build-android/CMakeFiles/pot_mod_main_host_compile_check.dir/src/pot_mod_native_menu_host.cpp.o
@@ -212,7 +212,7 @@ jobs:
           test -s "$MAIN_HOST_OBJ"
           test -s "$LOADER_OBJ"
           strings "$MAIN_HOST_OBJ" | grep -F 'nested subitem slot 5'
-          MAIN_WRAPPER="build-android/libnba2k20_clean_opt_potmod.so"
+          MAIN_WRAPPER="build-android/libnba2k20_clean_opt.so"
           ORIGINAL_STUB="build-android/libnba_orig.so"
           test -s "$MAIN_WRAPPER"
           test -s "$ORIGINAL_STUB"
@@ -220,6 +220,8 @@ jobs:
           readelf -d "$MAIN_WRAPPER" | grep -F 'Library soname: [libnba_clean_opt.so]'
           readelf -d "$MAIN_WRAPPER" | grep -F 'Shared library: [libnba_orig.so]'
           readelf -d "$MAIN_WRAPPER" | grep -F 'Shared library: [libshotmeter.so]'
+          readelf --dyn-syms --wide "$MAIN_WRAPPER" | grep -F 'ANativeActivity_onCreate'
+          readelf --dyn-syms --wide "$MAIN_WRAPPER" | grep -F 'JNI_OnLoad'
       - name: Verify v69 ELF dependency bootstrap
         shell: bash
         run: |
@@ -232,7 +234,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: shotmeter-v69-elf-needed-bootstrap-arm64
-          path: build-android/artifacts/arm64-v8a/libshotmeter-v69.so
+          path: build-android/libshotmeter-v69.so
           if-no-files-found: error
 
       # Re-run after the v70 SONAME fix.
@@ -252,7 +254,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: shotmeter-v70-native-constructor-no-vm-arm64
-          path: build-android/artifacts/arm64-v8a/libshotmeter-v70.so
+          path: build-android/libshotmeter-v70.so
           if-no-files-found: error
 
       - name: Upload Android ARM64 smoke-test artifact
