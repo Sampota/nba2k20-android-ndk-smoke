@@ -325,9 +325,11 @@ static bool install_native_pot_mod_menu(void) {
         video_row_gate != g_game_base + kVideoSettingsRowGateOffset ||
         video_row_action != g_game_base + kVideoSettingsActionOffset ||
         video_row_pre_function != g_game_base + kVideoSettingsPreFunctionOffset) {
-        POT_LOGE("VIDEO SETTINGS anchor mismatch: type=%u name_crc=%08x gate=%p",
+        POT_LOGE("VIDEO SETTINGS row-4 anchor mismatch: type=%u name_crc=%08x gate=%p action=%p pre=%p",
                  video_row_type, video_row_name_crc,
-                 reinterpret_cast<void *>(video_row_gate));
+                 reinterpret_cast<void *>(video_row_gate),
+                 reinterpret_cast<void *>(video_row_action),
+                 reinterpret_cast<void *>(video_row_pre_function));
         g_menu_install_state.store(3U, std::memory_order_release);
         return false;
     }
@@ -352,8 +354,8 @@ static bool install_native_pot_mod_menu(void) {
         return false;
     }
 
-    // Keep VIDEO SETTINGS first, insert POT MOD second, then retain all
-    // remaining stock OPTIONS rows in their original order.
+    // Preserve all five visible OPTIONS rows, insert POT MOD immediately
+    // after VIDEO SETTINGS, then retain the remaining stock rows unchanged.
     memcpy(new_rows, original_rows,
            (kVideoSettingsRowIndex + 1U) * kOptionsMenuRowStride);
     auto *pot_mod_row = new_rows +
