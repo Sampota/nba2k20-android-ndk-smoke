@@ -64,7 +64,6 @@ jobs:
           test -s "$OBJ/src/pot_mod_native_menu_host.cpp.o"
           test -s "$OBJ/src/pot_mod_shotmeter_loader.cpp.o"
           test -s "$OBJ/src/pot_mod_init_array_thunk.S.o"
-          test -s "$OBJ/src/pot_mod_import_stubs.S.o"
           readelf --syms "$OBJ/src/pot_mod_native_menu_host.cpp.o" | grep -F "PotMod_MainLibraryStartup"
           readelf --syms "$OBJ/src/pot_mod_init_array_thunk.S.o" | grep -F "PotMod_InitArrayThunk"
           if readelf --syms "$OBJ/src/pot_mod_native_menu_host.cpp.o" "$OBJ/src/pot_mod_shotmeter_loader.cpp.o" | grep -F "__stack_chk_fail"; then
@@ -86,6 +85,5 @@ jobs:
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_native_menu_host.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_shotmeter_loader.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_init_array_thunk.S.o
-            build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_import_stubs.S.o
             build-android/libshotmeter-v71.so
           if-no-files-found: error
