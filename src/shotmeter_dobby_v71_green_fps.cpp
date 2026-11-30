@@ -37,8 +37,7 @@
 static constexpr uintptr_t kManagerOffset = 0x3c700e0ULL;
 static constexpr uintptr_t kSavedViewOffset = 0x90ULL;
 static constexpr size_t kViewSize = 0x240U;
-static const char kSoname[] = "libnba_clean_opt.so";
-static const char kFilename[] = "libnba2k20_clean_opt.so";
+static const char kSoname[] = "libnba_orig.so";
 static const char kDoDrawSymbol[] = "_ZN22ShotIndicatorComponent6DoDrawEP12AI_NBA_ACTOR";
 static const char kHeadSymbol[] = "_Z30PlayerIconUtil_GetHeadLocationP12AI_NBA_ACTORRDv4_f";
 static const char kSavedGetterSymbol[] = "_Z32PlayerIconManager3D_GetSavedViewv";
@@ -441,9 +440,7 @@ static void balanced_dice_proxy(void *actor, void *ball, int32_t shot_type,
 }
 static void *open_game(void) {
     void *h = dlopen(kSoname, RTLD_NOW | RTLD_NOLOAD);
-    if (h) { g_game_name = kSoname; return h; }
-    h = dlopen(kFilename, RTLD_NOW | RTLD_NOLOAD);
-    if (h) g_game_name = kFilename;
+    if (h) g_game_name = kSoname;
     return h;
 }
 static void *resolve(void *handle, const char *name) {
@@ -2855,7 +2852,6 @@ static std::atomic<uint32_t> g_auto_bootstrap_state{0};
 
 static bool game_library_is_loaded_for_bootstrap(void) {
     void *handle = dlopen(kSoname, RTLD_NOW | RTLD_NOLOAD);
-    if (!handle) handle = dlopen(kFilename, RTLD_NOW | RTLD_NOLOAD);
     if (!handle) return false;
     dlclose(handle);
     return true;
