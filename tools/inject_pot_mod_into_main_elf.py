@@ -222,7 +222,10 @@ def external_import_map(elf: Elf64, required: set[str]):
             name = dynsym_names[sym].split("@", 1)[0]
             got[name] = r_offset
 
-    special = {"calloc": "PotMod_import_calloc", "free": "PotMod_import_free"}
+    special = {
+        "calloc": ("PotMod_import_calloc", "PotMod_got_calloc"),
+        "free": ("PotMod_import_free", "PotMod_got_free"),
+    }
     script_defs = []
     for name in sorted(required):
         if name in ("PotMod_MainLibraryStartup", "PotMod_OriginalInitArrayEntry"):
@@ -230,7 +233,9 @@ def external_import_map(elf: Elf64, required: set[str]):
         if name in special:
             if name not in got:
                 raise SystemExit(f"main ELF has no GLOB_DAT slot for {name}")
-            script_defs.append(f"  PROVIDE({name} = {special[name]});")
+            stub, got_symbol = special[name]
+            script_defs.append(f"  PROVIDE({name} = {stub});")
+            script_defs.append(f"  PROVIDE({got_symbol} = 0x{got[name]:x});")
         elif name in mapped:
             script_defs.append(f"  PROVIDE({name} = 0x{mapped[name]:x});")
         elif name in got:
