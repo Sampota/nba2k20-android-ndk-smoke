@@ -46,7 +46,7 @@ class Elf64:
         self.shoff = struct.unpack_from("<Q", data, 40)[0]
         self.phentsize, self.phnum = struct.unpack_from("<HH", data, 54)
         self.shentsize, self.shnum, self.shstrndx = struct.unpack_from("<HHH", data, 58)
-        if self.phentsize != 56 or self.shentsize != 64:
+        if (self.phnum and self.phentsize != 56) or (self.shnum and self.shentsize != 64):
             raise SystemExit(f"{label}: unexpected ELF header entry sizes")
         self.phdrs = []
         for i in range(self.phnum):
@@ -56,7 +56,7 @@ class Elf64:
                                    vaddr=vals[3], paddr=vals[4], filesz=vals[5],
                                    memsz=vals[6], align=vals[7]))
         self.sections = self._read_sections()
-        self.tags = self._read_dynamic()
+        self.tags = self._read_dynamic() if any(p["type"] == PT_DYNAMIC for p in self.phdrs) else {}
 
     def _read_sections(self):
         raw = []
@@ -369,8 +369,7 @@ PROVIDE(PotMod_OriginalInitArrayEntry = 0x{old_init_target:x});
     file_off = align_up(len(main_data), PAGE_ALIGN)
     if file_off % PAGE_ALIGN != INJECT_VA % PAGE_ALIGN:
         raise SystemExit("new PT_LOAD file/virtual alignment mismatch")
-    segment_blob = bytearray(0x1000 + len(code_blob))
-    segment_blob[0x1000:] = code_blob
+    segment_blob = code_blob
 
     # Extend the original RW segment only by the host's zero-initialized state.
     rw_index = elf.phdrs.index(rw)
@@ -408,7 +407,7 @@ PROVIDE(PotMod_OriginalInitArrayEntry = 0x{old_init_target:x});
     main_data.extend(b"\0" * (file_off - len(main_data)))
     main_data.extend(table)
     main_data.extend(b"\0" * (0x1000 - len(table)))
-    main_data.extend(code_blob)
+    main_data.extend(code_blob[0x1000:])
 
     # The table contains the resized original RW segment as well as new loads.
     table_offset = file_off
