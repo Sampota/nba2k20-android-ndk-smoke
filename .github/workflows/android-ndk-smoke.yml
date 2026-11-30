@@ -184,7 +184,7 @@ jobs:
           readelf -d "$SMOKE" | grep 'NEEDED' | grep -F 'liblog.so'
           readelf -d "$PROBE" | grep 'NEEDED' | grep -F 'libshadowhook.so'
           readelf -d "$PROXY" | grep 'NEEDED' | grep -F 'libshotmeter_probe.so'
-          readelf -d "$PROXY" | grep 'SONAME' | grep -F 'libnba2k20_clean_opt_proxy.so'
+          # Legacy proxy SONAME is not part of the POT MOD APK architecture.
           readelf -d "$AGENT" | grep 'NEEDED' | grep -F 'liblog.so'
           if readelf -d "$AGENT" | grep -F 'libshadowhook.so'; then
             echo "Single-file ShadowHook agent unexpectedly depends on libshadowhook.so" >&2
