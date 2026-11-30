@@ -1,0 +1,90 @@
+name: POT MOD in-place main ELF injection objects
+
+on:
+  push:
+    branches: [pot-mod-plugin-api-v1]
+  workflow_dispatch:
+
+jobs:
+  build-injection-inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+
+      - name: Resolve SDK and install NDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/.android/sdk}}"
+          test -d "$SDK_ROOT"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          sdkmanager --install "ndk;30.0.16248370"
+
+      - name: Install pinned CMake
+        shell: bash
+        run: |
+          python -m pip install --user --disable-pip-version-check cmake==4.0.2
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          cmake --version | grep -F "4.0.2"
+
+      - name: Configure ARM64 Android build
+        run: |
+          cmake -S . -B build-android \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_SDK_ROOT/ndk/30.0.16248370/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-21 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DANDROID_STL=c++_static
+
+      - name: Build main-host objects and separate shotmeter plugin
+        run: |
+          cmake --build build-android --config Release --parallel 2 \
+            --target pot_mod_main_host_inject_objects shotmeter_dobby_v71_green_fps_agent
+
+      - name: Verify host objects and plugin ABI
+        shell: bash
+        run: |
+          OBJ="build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir"
+          test -s "$OBJ/src/pot_mod_native_menu_host.cpp.o"
+          test -s "$OBJ/src/pot_mod_shotmeter_loader.cpp.o"
+          test -s "$OBJ/src/pot_mod_init_array_thunk.S.o"
+          test -s "$OBJ/src/pot_mod_import_stubs.S.o"
+          readelf --syms "$OBJ/src/pot_mod_native_menu_host.cpp.o" | grep -F "PotMod_MainLibraryStartup"
+          readelf --syms "$OBJ/src/pot_mod_init_array_thunk.S.o" | grep -F "PotMod_InitArrayThunk"
+          if readelf --syms "$OBJ/src/pot_mod_native_menu_host.cpp.o" "$OBJ/src/pot_mod_shotmeter_loader.cpp.o" | grep -F "__stack_chk_fail"; then
+            echo "Host objects must not need a new stack-guard import" >&2
+            exit 1
+          fi
+          PLUGIN="build-android/libshotmeter-v71.so"
+          test -s "$PLUGIN"
+          readelf -h "$PLUGIN" | grep -q "Machine:.*AArch64"
+          readelf --dyn-syms --wide "$PLUGIN" | grep -F "Shotmeter_GetApi"
+          readelf -d "$PLUGIN" | grep -F "libc++_shared.so"
+
+      - name: Upload in-place injection inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: pot-mod-main-elf-injection-inputs-arm64
+          path: |
+            build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_native_menu_host.cpp.o
+            build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_shotmeter_loader.cpp.o
+            build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_init_array_thunk.S.o
+            build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_import_stubs.S.o
+            build-android/libshotmeter-v71.so
+          if-no-files-found: error
