@@ -293,9 +293,15 @@ static bool build_native_pot_mod_page(void) {
 
 static bool pot_mod_open_page(void *process_instance, void *subitem) {
     (void)subitem;
-    if (!process_instance || !g_game_base ||
-        !g_pot_mod_page_descriptor)
+    if (!process_instance || !g_game_base)
         return false;
+
+    // Build the native toggle page only on user entry, after the game UI
+    // runtime is active. Menu registration itself stays safe at ELF startup.
+    if (!g_pot_mod_page_descriptor && !build_native_pot_mod_page()) {
+        POT_LOGE("Cannot build native POT MOD page when selected");
+        return false;
+    }
 
     const auto push_to = reinterpret_cast<ProcessPushToFn>(
         g_game_base + kProcessPushToOffset);
@@ -312,9 +318,8 @@ static bool install_native_pot_mod_menu(void) {
             expected, 1U, std::memory_order_acq_rel))
         return expected == 2U;
 
-    if (!g_game_base || !g_options_menu_descriptor ||
-        !build_native_pot_mod_page()) {
-        POT_LOGE("Cannot prepare native POT MOD page or OPTIONS descriptor");
+    if (!g_game_base || !g_options_menu_descriptor) {
+        POT_LOGE("Cannot access main ELF base or OPTIONS descriptor");
         g_menu_install_state.store(0U, std::memory_order_release);
         return false;
     }
