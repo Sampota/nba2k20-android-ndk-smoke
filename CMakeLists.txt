@@ -1060,7 +1060,8 @@ set_target_properties(shotmeter_dobby_v71_green_fps_agent PROPERTIES
 add_library(pot_mod_main_host_inject_objects OBJECT
     src/pot_mod_shotmeter_loader.cpp
     src/pot_mod_native_menu_host.cpp
-    src/pot_mod_init_array_thunk.S)
+    src/pot_mod_init_array_thunk.S
+    src/pot_mod_import_stubs.S)
 target_include_directories(pot_mod_main_host_inject_objects PRIVATE include)
 target_compile_features(pot_mod_main_host_inject_objects PRIVATE cxx_std_17)
 target_compile_options(pot_mod_main_host_inject_objects PRIVATE
