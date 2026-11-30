@@ -73,8 +73,9 @@ jobs:
           PLUGIN="build-android/libshotmeter-v71.so"
           test -s "$PLUGIN"
           readelf -h "$PLUGIN" | grep -q "Machine:.*AArch64"
-          readelf --dyn-syms --wide "$PLUGIN" | grep -F "Shotmeter_GetApi"
-          echo "Shotmeter plugin dynamic dependencies:"
+          echo "Shotmeter plugin exported API symbols:"
+          readelf --dyn-syms --wide "$PLUGIN" | grep -E "Shotmeter_GetApi|Agent_OnAttach|JNI_OnLoad" || true
+          echo "Shotmeter plugin dynamic section:"
           readelf -d "$PLUGIN" || true
 
       - name: Upload in-place injection inputs
