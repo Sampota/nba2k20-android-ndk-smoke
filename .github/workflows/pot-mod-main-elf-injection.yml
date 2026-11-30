@@ -76,7 +76,7 @@ jobs:
           readelf -h "$PLUGIN" | grep -q "Machine:.*AArch64"
           readelf --dyn-syms --wide "$PLUGIN" | grep -F "Shotmeter_GetApi"
           echo "Shotmeter plugin dynamic dependencies:"
-          readelf -d "$PLUGIN" | grep -E "NEEDED|SONAME"
+          readelf -d "$PLUGIN" || true
 
       - name: Upload in-place injection inputs
         uses: actions/upload-artifact@v4
