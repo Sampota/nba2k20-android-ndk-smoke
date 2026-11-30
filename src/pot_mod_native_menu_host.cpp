@@ -346,7 +346,7 @@ static bool install_native_pot_mod_menu(void) {
     uint32_t video_row_name_crc = 0;
     uintptr_t video_row_gate = 0;
     memcpy(&video_row_type, video_row, sizeof(video_row_type));
-    memcpy(&video_row_name_crc, video_row + 0x08,
+    memcpy(&video_row_name_crc, video_row + 0x04,
            sizeof(video_row_name_crc));
     memcpy(&video_row_gate, video_row + 0xE38, sizeof(video_row_gate));
 
@@ -403,8 +403,8 @@ static bool install_native_pot_mod_menu(void) {
     const uint32_t pot_mod_name_crc = kPotModPageNameCrc;
     const NativeOptionsItemActivateFn activate = &pot_mod_open_page;
     memcpy(pot_mod_row + 0x00, &pot_mod_type, sizeof(pot_mod_type));
-    memcpy(pot_mod_row + 0x08, &pot_mod_name_crc, sizeof(pot_mod_name_crc));
-    memcpy(pot_mod_row + 0x10, &blank_description_crc,
+    memcpy(pot_mod_row + 0x04, &pot_mod_name_crc, sizeof(pot_mod_name_crc));
+    memcpy(pot_mod_row + 0x08, &blank_description_crc,
            sizeof(blank_description_crc));
     memcpy(pot_mod_row + kOptionsActivateCallbackOffset,
            &activate, sizeof(activate));
