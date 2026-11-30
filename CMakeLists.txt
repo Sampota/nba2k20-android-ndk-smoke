@@ -1054,22 +1054,21 @@ set_target_properties(shotmeter_dobby_v71_green_fps_agent PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES)
 
-# Compile-check the main-library side of the POT MOD bridge. These objects
-# are intended to be linked into libnba_clean_opt.so, not into libshotmeter.so.
-add_library(pot_mod_main_host_compile_check OBJECT
+# The main-library host is compiled as position-independent AArch64 objects.
+# tools/inject_pot_mod_into_main_elf.py links these into a new PT_LOAD segment
+# of the original full-size game ELF; no proxy/wrapper library is emitted.
+add_library(pot_mod_main_host_inject_objects OBJECT
     src/pot_mod_shotmeter_loader.cpp
-    src/pot_mod_native_menu_host.cpp)
-target_include_directories(pot_mod_main_host_compile_check PRIVATE include)
-target_compile_features(pot_mod_main_host_compile_check PRIVATE cxx_std_17)
-target_compile_options(pot_mod_main_host_compile_check PRIVATE
-    -Wall -Wextra -Werror -Wno-unused-function
-    -Wno-unused-but-set-variable -Wno-unused-parameter
-    -mno-outline-atomics -fvisibility=hidden)
+    src/pot_mod_native_menu_host.cpp
+    src/pot_mod_init_array_thunk.S)
+target_include_directories(pot_mod_main_host_inject_objects PRIVATE include)
+target_compile_features(pot_mod_main_host_inject_objects PRIVATE cxx_std_17)
+target_compile_options(pot_mod_main_host_inject_objects PRIVATE
+    -Wall -Wextra -Werror
+    -Wno-unused-function -Wno-unused-but-set-variable -Wno-unused-parameter
+    -mno-outline-atomics -fvisibility=hidden
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-stack-protector;-fno-exceptions;-fno-rtti;-fno-unwind-tables;-fno-asynchronous-unwind-tables;-ffunction-sections;-fdata-sections>)
 
-# The manifest-selected main library is a small POT MOD host wrapper. The
-# untouched game ELF is packaged as libnba_orig.so and remains a DT_NEEDED
-# dependency; the wrapper forwards NativeActivity/JNI startup to that ELF.
-# Shotmeter remains a separate API-v1 plugin dependency.
 add_library(pot_mod_original_dependency_stub SHARED
     src/pot_mod_original_dependency_stub.c)
 target_link_options(pot_mod_original_dependency_stub PRIVATE
