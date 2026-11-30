@@ -211,7 +211,7 @@ jobs:
           LOADER_OBJ="build-android/CMakeFiles/pot_mod_main_host_compile_check.dir/src/pot_mod_shotmeter_loader.cpp.o"
           test -s "$MAIN_HOST_OBJ"
           test -s "$LOADER_OBJ"
-          strings "$MAIN_HOST_OBJ" | grep -F 'nested subitem slot 5'
+          strings "$MAIN_HOST_OBJ" | grep -F 'Installed POT MOD in OPTIONS immediately after VIDEO SETTINGS row 0'
           MAIN_WRAPPER="build-android/libnba2k20_clean_opt.so"
           ORIGINAL_STUB="build-android/libnba_orig.so"
           test -s "$MAIN_WRAPPER"
