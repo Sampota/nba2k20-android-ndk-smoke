@@ -93,4 +93,5 @@ jobs:
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_shotmeter_loader.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_init_array_thunk.S.o
             build-android/libshotmeter-v71.so
+            tools/inject_pot_mod_into_main_elf.py
           if-no-files-found: error
