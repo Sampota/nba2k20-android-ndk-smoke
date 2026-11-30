@@ -99,7 +99,7 @@ jobs:
         run: |
           SMOKE="build-android/libshotmeter_ndk_smoke.so"
           PROBE="build-android/libshotmeter_probe.so"
-          PROXY="build-android/libnba2k20_clean_opt.so"
+          PROXY="build-android/libnba2k20_clean_opt_proxy.so"
           AGENT="build-android/libshotmeter.so"
           DOBBY_AGENT="build-android/libshotmeter-v38.so"
           DOBBY_AGENT_V39="build-android/libshotmeter-v39.so"
@@ -278,7 +278,7 @@ jobs:
         with:
           name: shotmeter-native-proxy-candidate-arm64
           path: |
-            build-android/artifacts/arm64-v8a/libnba2k20_clean_opt.so
+            build-android/libnba2k20_clean_opt_proxy.so
             build-android/artifacts/arm64-v8a/libshotmeter_probe.so
             build-android/artifacts/arm64-v8a/libshadowhook.so
           if-no-files-found: error
