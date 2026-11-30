@@ -385,7 +385,8 @@ PROVIDE(PotMod_OriginalInitArrayEntry = 0x{old_init_target:x});
                        vaddr=INJECT_VA, paddr=INJECT_VA,
                        filesz=len(segment_blob), memsz=len(segment_blob),
                        align=PAGE_ALIGN)
-    new_phdrs = elf.phdrs + [phdr_record, load_record]
+    # ELF requires PT_PHDR to precede every PT_LOAD entry.
+    new_phdrs = [phdr_record] + elf.phdrs + [load_record]
     table = b"".join(struct.pack("<IIQQQQQQ", p["type"], p["flags"],
                                  p["offset"], p["vaddr"], p["paddr"],
                                  p["filesz"], p["memsz"], p["align"])
@@ -416,11 +417,13 @@ PROVIDE(PotMod_OriginalInitArrayEntry = 0x{old_init_target:x});
 
     # Reparse final file and enforce the required two-load architecture.
     final = Elf64(main_data, "injected main ELF")
-    if final.phnum != new_phnum or not any(
+    phdr_index = next((i for i, p in enumerate(final.phdrs) if p["type"] == PT_PHDR), -1)
+    first_load_index = next((i for i, p in enumerate(final.phdrs) if p["type"] == PT_LOAD), new_phnum)
+    if final.phnum != new_phnum or phdr_index < 0 or phdr_index >= first_load_index or not any(
         p["type"] == PT_PHDR and p["offset"] == file_off and p["vaddr"] == INJECT_VA
         for p in final.phdrs
     ):
-        raise SystemExit("final PT_PHDR mapping check failed")
+        raise SystemExit("final PT_PHDR mapping/order check failed")
     if not any(p["type"] == PT_LOAD and p["offset"] == file_off and
                p["vaddr"] == INJECT_VA and p["filesz"] == len(segment_blob)
                for p in final.phdrs):
@@ -453,13 +456,12 @@ def main():
     ap.add_argument("--host-menu-object", required=True)
     ap.add_argument("--host-loader-object", required=True)
     ap.add_argument("--init-thunk-object", required=True)
-    ap.add_argument("--import-stubs-object", required=True)
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
 
     for p in (args.base_elf, args.identity_reference, args.linker,
               args.host_menu_object, args.host_loader_object,
-              args.init_thunk_object, args.import_stubs_object):
+              args.init_thunk_object):
         if not os.path.isfile(p):
             ap.error("input not found: " + p)
 
@@ -471,7 +473,7 @@ def main():
         result, report = inject(
             base, args.linker,
             [args.host_menu_object, args.host_loader_object,
-             args.init_thunk_object, args.import_stubs_object], td)
+             args.init_thunk_object], td)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_bytes(result)
     import hashlib, json
