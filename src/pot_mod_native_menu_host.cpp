@@ -15,6 +15,7 @@
 #define POT_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, POT_LOG_TAG, __VA_ARGS__)
 
 // These offsets are relative to the clean ARM64 libnba_clean_opt.so build.
+static constexpr uintptr_t kSlideOnNavOptionsMenuDescriptorOffset = 0x2AB3288ULL;
 static constexpr uintptr_t kOneRowMenuTemplateOffset = 0x295CE18ULL;
 static constexpr uintptr_t kGameplayToggleRowTemplateOffset = 0x273A9E0ULL;
 static constexpr uintptr_t kToggleInterfaceConstructorOffset = 0x0F3F904ULL;
@@ -57,7 +58,6 @@ using ProcessPushToFn = void (*)(void *, const void *);
 using NativeOptionsItemActivateFn = bool (*)(void *, void *);
 
 static uintptr_t g_game_base = 0;
-static void *g_original_game_handle = nullptr;
 static uint8_t *g_options_menu_descriptor = nullptr;
 static uint8_t *g_options_menu_rows_copy = nullptr;
 static std::atomic<uint32_t> g_menu_install_state{0};
@@ -386,39 +386,24 @@ static bool install_native_pot_mod_menu(void) {
     return true;
 }
 
-__attribute__((constructor))
-static void pot_mod_main_library_constructor(void) {
-    // This host runs in the manifest-selected main wrapper. The untouched
-    // game ELF is a DT_NEEDED dependency named libnba_orig.so; resolve that
-    // ELF, then derive its ASLR base from the exported native menu descriptor.
-    g_original_game_handle = dlopen("libnba_orig.so", RTLD_NOW | RTLD_NOLOAD);
-    if (!g_original_game_handle)
-        g_original_game_handle = dlopen("libnba_orig.so", RTLD_NOW | RTLD_LOCAL);
-    if (!g_original_game_handle) {
-        POT_LOGE("Original main game library is not loaded");
-        return;
-    }
-
-    dlerror();
-    void *menu_descriptor = dlsym(g_original_game_handle, "SlideOnNav_OptionsMenu");
-    const char *symbol_error = dlerror();
-    if (symbol_error || !menu_descriptor) {
-        POT_LOGE("Cannot resolve SlideOnNav_OptionsMenu from main game: %s",
-                 symbol_error ? symbol_error : "null symbol");
-        return;
-    }
-
+extern "C" __attribute__((visibility("hidden")))
+void PotMod_MainLibraryStartup(void) {
+    // This host is linked into the full-size original main ELF. Resolve its
+    // own ASLR base directly; there is no libnba_orig.so or forwarding wrapper.
     Dl_info info{};
-    if (dladdr(menu_descriptor, &info) == 0 || !info.dli_fbase) {
-        POT_LOGE("Cannot resolve original game ELF base from menu descriptor");
+    if (dladdr(reinterpret_cast<void *>(&PotMod_MainLibraryStartup), &info) == 0 ||
+        !info.dli_fbase) {
+        POT_LOGE("Cannot resolve this main ELF base with dladdr");
         return;
     }
 
     g_game_base = reinterpret_cast<uintptr_t>(info.dli_fbase);
-    g_options_menu_descriptor = reinterpret_cast<uint8_t *>(menu_descriptor);
-    POT_LOGI("Resolved original game core at base=%p and OPTIONS descriptor=%p",
+    g_options_menu_descriptor = reinterpret_cast<uint8_t *>(
+        g_game_base + kSlideOnNavOptionsMenuDescriptorOffset);
+    POT_LOGI("POT MOD host running inside full main ELF at base=%p; OPTIONS=%p",
              reinterpret_cast<void *>(g_game_base),
              reinterpret_cast<void *>(g_options_menu_descriptor));
+
     start_native_dynamic_localization_worker();
-    (void)PotMod_Shotmeter_Initialize();  // Retryable; plugin bootstrap may still be running.
+    (void)PotMod_Shotmeter_Initialize();
 }
