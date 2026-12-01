@@ -19,9 +19,10 @@
 The user's requested route is `2K NAV -> OPTIONS -> POT MOD`. The relevant menu is the nested subitem list attached to the OPTIONS row in `SlideOnNav_MainMenu`, not a ninth row in the separate `SlideOnNav_OptionsMenu` destination table.
 
 - `SlideOnNav_MainMenu` descriptor at `0x2AA6EC0`: base `+0x58 = 0x2AA2578`, outer count `+0xB0 = 5`.
-- Outer row index 1 is at `0x2AA3420` (type 5). Its nested subitem descriptors start at `0x2AA3468` = parent record `+0x48`.
-- Nested subitem descriptor stride is `0x38`. The first five child slots (indices 0–4) have data; child slot 5 at `0x2AA3580` is currently all zero. Slots 6 and 7 are also zero.
-- The engine's `NavigationMenu_SetupItems` iterates up to 64 nested subitem slots at offsets `+0x48 + n*0x38`, invoking any non-null setup callback at child offset `+0x00` with its runtime child instance.
+- Outer row index 1 is at `0x2AA3420` (type 5). The nested child-record array begins at parent-row `+0x30` (`0x2AA3450`); each record is `0x38` bytes.
+- VIDEO SETTINGS is child slot 4 at record `0x2AA3530`: its name CRC is at record `+0x00` (`0x2AA3530`) and its setup callback pointer is at record `+0x18` (`0x2AA3548`), with value `0x199FAD0`.
+- Child slot 5 is the next unused record at `0x2AA3568`; its callback field at `+0x18` (`0x2AA3580`) is zero. Slots 6 and 7 are also zero.
+- `NavigationMenu_SetupItems` reads each static setup callback from parent-row `+0x48 + n*0x38` (equivalent to child-record `+0x18`). When non-null, it calls the callback with the process instance and the corresponding runtime child instance (runtime child `+0x30 + n*0x38`). The callback field is **not** at child-record `+0x20`.
 - The user-selection path `NavigationMenu_SlideOn_Select` converts the raw cursor row to a nested subitem index and accepts indices 0..7 before obtaining the runtime child via `NavigationMenu_GetSubItemByIndex`.
 - Thus slot 5 is inside the supported first eight nested subitem indices and is a better POT MOD insertion candidate than modifying the separate outer `SlideOnNav_OptionsMenu` array. The immediate next task is to establish the runtime child record fields populated from this static descriptor and confirm the submenu activation route before writing the CRC/callback fields.
 - Do not overwrite `SlideOnNav_OptionsMenu` or the adjacent Playoffs table.
