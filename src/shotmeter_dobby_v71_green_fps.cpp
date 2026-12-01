@@ -1749,6 +1749,15 @@ static void play_perfect_sound_now(void) {
     if (!g_sl_play || !g_sl_queue) return;
     const uint64_t now = monotonic_ns();
     pthread_mutex_lock(&g_sound_mutex);
+    /* The worker can dequeue a sound request just before OFF clears the queue.
+       Recheck under the same mutex used by disable so a stale request cannot
+       restart playback after the OFF operation has stopped and cleared audio. */
+    if (g_plugin_enabled.load(std::memory_order_acquire) == 0) {
+        (void)(*g_sl_play)->SetPlayState(g_sl_play, SL_PLAYSTATE_STOPPED);
+        (void)(*g_sl_queue)->Clear(g_sl_queue);
+        pthread_mutex_unlock(&g_sound_mutex);
+        return;
+    }
     const uint64_t previous = g_last_sound_ns.load(std::memory_order_relaxed);
     if (previous == 0 || now < previous || now - previous >= 450000000ULL) {
         const SLresult clear_result = (*g_sl_queue)->Clear(g_sl_queue);
@@ -1772,7 +1781,8 @@ static void request_perfect_sound(void) {
 static void *sound_worker(void *) {
     for (;;) {
         const uint32_t requests = g_sound_requests.exchange(0, std::memory_order_acq_rel);
-        if (requests) play_perfect_sound_now();
+        if (requests && g_plugin_enabled.load(std::memory_order_acquire) != 0)
+            play_perfect_sound_now();
         struct timespec pause{0, 10000000L};
         nanosleep(&pause, nullptr);
     }
@@ -1959,6 +1969,13 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
     const GLint ax = vp[0] + static_cast<GLint>(std::lround(target_x * sx));
     const GLint top_y = static_cast<GLint>(std::lround(target_y * sy));
     const GLint ay = vp[1] + vp[3] - top_y;
+    /* Recheck the master switch immediately before issuing plugin GL draws.
+       This closes the window where OFF is selected while this frame is being
+       prepared; a frame that has not reached the draw calls must stay clean. */
+    if (g_plugin_enabled.load(std::memory_order_acquire) == 0) {
+        g_perfect_fire_active.store(0, std::memory_order_release);
+        return;
+    }
     draw_horn(vp[2], vp[3], ax, ay, progress, perfect, resultTiming,
               fireActive, fireElapsed);
     if (resultActive && resultTiming >= 1 && resultTiming <= 5) {
@@ -2551,6 +2568,7 @@ int32_t shotmeter_plugin_set_enabled(uint32_t enabled) {
     if (enabled == 0) {
         g_result_until_ns.store(0, std::memory_order_release);
         g_perfect_until_ns.store(0, std::memory_order_release);
+        g_perfect_fire_active.store(0, std::memory_order_release);
         g_sound_requests.store(0, std::memory_order_release);
         pthread_mutex_lock(&g_sound_mutex);
         if (g_sl_play) (void)(*g_sl_play)->SetPlayState(g_sl_play, SL_PLAYSTATE_STOPPED);
