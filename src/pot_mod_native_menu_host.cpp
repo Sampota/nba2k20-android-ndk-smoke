@@ -25,6 +25,10 @@ static constexpr uintptr_t kToggleInterfaceConstructorOffset = 0x0F3F3ACULL;
 // Returns the game's localized OFF/ON value string for a boolean setting.
 static constexpr uintptr_t kToggleValueStringFunctionOffset = 0x0DFCEA0ULL;
 static constexpr uintptr_t kVcTextDrawPltOffset = 0x00BC9040ULL;
+// Native process-stack menu path, verified against the SEB MOD reference.
+static constexpr uintptr_t kProcessDoesMenuExistOffset = 0x0F25D24ULL;
+static constexpr uintptr_t kProcessPushToOffset = 0x0F47384ULL;
+static constexpr uintptr_t kMenuSetPageTextOffset = 0x0F3EB74ULL;
 
 static constexpr size_t kMenuDescriptorBytes = 0xE0U;
 static constexpr size_t kOptionRowBytes = 0x38U;
@@ -58,6 +62,9 @@ using DynamicLocalizeCtorFn = void (*)(void *);
 using DynamicLocalizeRegisterFn = void (*)(void *);
 using DynamicLocalizeAddFn = bool (*)(void *, uint32_t, const wchar_t *);
 using NativeSubitemPreFunctionFn = bool (*)(void *, void *);
+using ProcessDoesMenuExistFn = bool (*)(const void *, const void *);
+using ProcessPushToFn = void (*)(void *, const void *);
+using MenuSetPageTextFn = void (*)(void *, uint32_t);
 
 static uintptr_t g_game_base = 0;
 static uint8_t *g_main_menu_descriptor = nullptr;
@@ -250,9 +257,11 @@ static bool build_native_pot_mod_page(void) {
     memcpy(page_descriptor + 0x60, &page_rows, sizeof(page_rows));
     const uint32_t one_row = 1U;
     memcpy(page_descriptor + 0xB4, &one_row, sizeof(one_row));
-    memcpy(page_descriptor + 0x0C, &kPotModPageNameCrc,
-           sizeof(kPotModPageNameCrc));
 
+    // Preserve the copied native page header, including +0x0C. That field is
+    // not the page-title CRC: the SEB reference uses Process_PushTo followed
+    // by Menu_SetPageText on the active process stack entry.
+    //
     // These allocations intentionally live for the process lifetime because
     // Process_PushTo stores the MENU pointer on the native process stack.
     g_pot_mod_page_descriptor = page_descriptor;
@@ -262,23 +271,56 @@ static bool build_native_pot_mod_page(void) {
     return true;
 }
 
-// This is the stock nested-subitem setup callback stored at static
-// child-record +0x18. NavigationMenu_SetupItems calls it while preparing the
-// parent row, passing the corresponding runtime child instance as argument 2.
-// Populate that runtime child's MENU pointer before the user can select it.
+// Selection callback installed in the runtime child at +0x20. This mirrors
+// the SEB reference: use the engine's process stack, never the navigation
+// cascade stack. Returning false tells NavigationMenu_SlideOn_Select to stop
+// its built-in MENU/Cascade path after our page has been opened.
+static bool pot_mod_open_page(void *process_instance, void *) {
+    if (!process_instance || !g_pot_mod_page_descriptor || !g_game_base)
+        return false;
+
+    const auto does_menu_exist = reinterpret_cast<ProcessDoesMenuExistFn>(
+        g_game_base + kProcessDoesMenuExistOffset);
+    const auto push_to = reinterpret_cast<ProcessPushToFn>(
+        g_game_base + kProcessPushToOffset);
+    const auto set_page_text = reinterpret_cast<MenuSetPageTextFn>(
+        g_game_base + kMenuSetPageTextOffset);
+
+    if (!does_menu_exist(process_instance, g_pot_mod_page_descriptor)) {
+        push_to(process_instance, g_pot_mod_page_descriptor);
+    }
+
+    // Set the title only after Process_PushTo has made this the current page.
+    // Never write a title CRC into the copied MENU descriptor's +0x0C field.
+    if (does_menu_exist(process_instance, g_pot_mod_page_descriptor)) {
+        set_page_text(process_instance, kPotModPageNameCrc);
+        POT_LOGI("Opened POT MOD with native Process_PushTo; page title set");
+    } else {
+        POT_LOGE("Process_PushTo did not place POT MOD on the process stack");
+    }
+
+    // false is deliberate: skip the selector's normal Cascade_Push branch.
+    return false;
+}
+
+// Setup callback stored in the static child record at +0x18. The engine calls
+// it while preparing the OPTIONS parent row, passing the runtime child as arg2.
+// Install our selection callback at runtime child +0x20; leave its MENU pointer
+// at +0x08 empty so the stock navigation cascade cannot run.
 static bool pot_mod_prepare_subitem(void *process_instance, void *subitem) {
     if (!process_instance || !subitem || !g_game_base)
         return false;
 
     if (!g_pot_mod_page_descriptor && !build_native_pot_mod_page()) {
-        POT_LOGE("Cannot build native POT MOD page on submenu selection");
+        POT_LOGE("Cannot build native POT MOD page during submenu setup");
         return false;
     }
 
     auto *subitem_bytes = static_cast<uint8_t *>(subitem);
-    memcpy(subitem_bytes + 0x08, &g_pot_mod_page_descriptor,
-           sizeof(g_pot_mod_page_descriptor));
-    POT_LOGI("Prepared native POT MOD submenu page=%p",
+    const NativeSubitemPreFunctionFn selection_callback = &pot_mod_open_page;
+    memcpy(subitem_bytes + 0x20, &selection_callback,
+           sizeof(selection_callback));
+    POT_LOGI("Prepared Process_PushTo callback for POT MOD submenu page=%p",
              static_cast<void *>(g_pot_mod_page_descriptor));
     return true;
 }
@@ -355,8 +397,10 @@ static bool install_native_pot_mod_subitem(void) {
     memset(pot_mod_subitem, 0, kNestedSubitemStride);
     memcpy(pot_mod_subitem + 0x00, &pot_mod_name_crc, sizeof(pot_mod_name_crc));
     // The engine reads this setup callback from child-record +0x18
-    // (parent-row +0x48 + slot*0x38), then calls it with the runtime
-    // child instance. It fills that runtime child's +0x08 MENU pointer.
+    // (parent-row +0x48 + slot*0x38), then calls it with the runtime child.
+    // The setup callback installs a custom selection callback at runtime +0x20.
+    // That callback uses Process_DoesMenuExist/Process_PushTo and returns false
+    // to prevent the standard nested navigation cascade.
     memcpy(pot_mod_subitem + 0x18, &prepare, sizeof(prepare));
 
     g_menu_install_state.store(2U, std::memory_order_release);
