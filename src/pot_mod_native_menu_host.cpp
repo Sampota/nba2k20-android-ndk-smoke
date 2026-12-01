@@ -257,9 +257,10 @@ static bool build_native_pot_mod_page(void) {
     return true;
 }
 
-// This is the stock MENU_NAVIGATION_SUBITEM setup callback at +0x18.
-// NavigationMenu_SlideOn_Select invokes it before reading the MENU pointer at
-// +0x08, so the one-row page can be built lazily at the exact selection point.
+// This is the stock nested-subitem setup callback stored at static
+// child-record +0x18. NavigationMenu_SetupItems calls it while preparing the
+// parent row, passing the corresponding runtime child instance as argument 2.
+// Populate that runtime child's MENU pointer before the user can select it.
 static bool pot_mod_prepare_subitem(void *process_instance, void *subitem) {
     if (!process_instance || !subitem || !g_game_base)
         return false;
