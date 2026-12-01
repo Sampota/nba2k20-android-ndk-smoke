@@ -17,9 +17,11 @@
 // All offsets are relative to the clean ARM64 libnba_clean_opt.so build.
 static constexpr uintptr_t kSlideOnNavMainMenuDescriptorOffset = 0x2AA6EC0ULL;
 static constexpr uintptr_t kMainMenuRowsOffset = 0x2AA2578ULL;
-static constexpr uintptr_t kOneRowMenuTemplateOffset = 0x295CE18ULL;
+// OptionsMenu_GamePlay: native 0xE0-byte page descriptor.
+static constexpr uintptr_t kOneRowMenuTemplateOffset = 0x273A008ULL;
 static constexpr uintptr_t kGameplayToggleRowTemplateOffset = 0x273A9E0ULL;
-static constexpr uintptr_t kToggleInterfaceConstructorOffset = 0x0F3F904ULL;
+// MENU_OPTION_ITEM_TOGGLE_INTERFACE constructor (not BOOLRADIOBUTTON).
+static constexpr uintptr_t kToggleInterfaceConstructorOffset = 0x0F3F3ACULL;
 // Returns the game's localized OFF/ON value string for a boolean setting.
 static constexpr uintptr_t kToggleValueStringFunctionOffset = 0x0DFCEA0ULL;
 static constexpr uintptr_t kVcTextDrawPltOffset = 0x00BC9040ULL;
@@ -47,8 +49,9 @@ static constexpr uintptr_t kDynamicLocalizeRegisterOffset = 0x1100220ULL;
 static constexpr uintptr_t kDynamicLocalizeAddOffset = 0x110029CULL;
 static constexpr size_t kDynamicLocalizeObjectBytes = 0x100U;
 
+struct GAMETEXT;
 using NativeToggleCtorFn = void (*)(void *, bool (*)(void), bool (*)(void),
-                                    void (*)(void *, int32_t), bool (*)(void));
+                                    void (*)(GAMETEXT *), uint32_t);
 using NativeValueStringFn = uint32_t (*)(int32_t);
 using NativeTextDrawFn = void (*)(void *, uint32_t, void *);
 using DynamicLocalizeCtorFn = void (*)(void *);
@@ -184,8 +187,7 @@ static bool pot_mod_toggle_decrement(void) {
     return status == SHOTMETER_PLUGIN_OK;
 }
 
-static void pot_mod_toggle_draw_value(void *game_text, int32_t option_index) {
-    (void)option_index;
+static void pot_mod_toggle_draw_value(GAMETEXT *game_text) {
     if (!game_text || g_game_base == 0) return;
 
     uint32_t enabled = 0;
@@ -228,11 +230,14 @@ static bool build_native_pot_mod_page(void) {
 
     const auto toggle_ctor = reinterpret_cast<NativeToggleCtorFn>(
         g_game_base + kToggleInterfaceConstructorOffset);
+    // The native ToggleInterface constructor stores draw(GAMETEXT*) and a
+    // value string CRC. The custom draw callback renders the live ON/OFF value,
+    // so its stored fallback CRC is zero. State is queried inside the callback.
     toggle_ctor(toggle_interface,
                 &pot_mod_toggle_increment,
                 &pot_mod_toggle_decrement,
                 &pot_mod_toggle_draw_value,
-                &pot_mod_toggle_get_enabled);
+                0U);
 
     const uint32_t row_type = 1U;
     const uint32_t zero_crc = 0U;
