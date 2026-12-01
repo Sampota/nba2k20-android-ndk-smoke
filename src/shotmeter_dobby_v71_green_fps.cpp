@@ -27,6 +27,14 @@
 #include "greengiant_ima_b64.h"
 #include "../Files/horn_font_atlas.h"
 
+// Supplied SHOTMETER_GUI.cpp, compiled into this plugin and rendered from the
+// existing eglSwapBuffers hook. No duplicate EGL or Android input hooks.
+extern "C" void ShotGUI_Render(EGLDisplay display, EGLSurface surface);
+extern "C" void ShotGUI_OnTap(float screen_x, float screen_y);
+extern "C" void ShotGUI_SetVisible(bool visible);
+extern "C" bool ShotGUI_IsVisible(void);
+
+
 // v67 CI output-path verification was corrected in the companion workflow.
 #define LOG_TAG "ShotmeterDobbyV71"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -2056,7 +2064,7 @@ static void draw_customization_ui(EGLDisplay display, EGLSurface surface);
 
 static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
     if (g_customization_open.load(std::memory_order_acquire) != 0)
-        draw_customization_ui(display, surface);
+        ShotGUI_Render(display, surface);
     else
         draw_overlay(display, surface);
     return g_original_swap ? g_original_swap(display, surface) : EGL_FALSE;
@@ -2080,8 +2088,15 @@ static void touch_event_proxy(void *device, int32_t event_type, int32_t pointer_
         g_touch_event_counts[event_type].fetch_add(1, std::memory_order_relaxed);
 
         if (event_type == 0) {
-            /* ACTION_DOWN is the UI's tap edge. The game queue is deliberately
-               consumed while the plugin page is modal. */
+            /* The game touch ingress supplies normalized surface coordinates.
+               The supplied GUI consumes pixel coordinates from the same
+               surface queried by the existing EGL render hook. */
+            const int32_t width = g_surface_w.load(std::memory_order_acquire);
+            const int32_t height = g_surface_h.load(std::memory_order_acquire);
+            if (width > 0 && height > 0) {
+                ShotGUI_OnTap(x * static_cast<float>(width),
+                              y * static_cast<float>(height));
+            }
             store_float(g_ui_touch_x_bits, x);
             store_float(g_ui_touch_y_bits, y);
             store_float(g_ui_tap_x_bits, x);
@@ -2089,6 +2104,11 @@ static void touch_event_proxy(void *device, int32_t event_type, int32_t pointer_
             g_ui_tap_sequence.fetch_add(1, std::memory_order_acq_rel);
             g_ui_touch_pointer_id.store(pointer_id, std::memory_order_release);
             g_ui_touch_down.store(1, std::memory_order_release);
+            if (!ShotGUI_IsVisible()) {
+                g_customization_open.store(0, std::memory_order_release);
+                g_ui_touch_down.store(0, std::memory_order_release);
+                g_ui_touch_pointer_id.store(-1, std::memory_order_release);
+            }
         } else if (event_type == 1) {
             /* Secondary pointers are tracked but do not activate UI items. */
             store_float(g_ui_touch_x_bits, x);
@@ -2631,6 +2651,8 @@ int32_t shotmeter_plugin_set_enabled(uint32_t enabled) {
         g_perfect_until_ns.store(0, std::memory_order_release);
         g_perfect_fire_active.store(0, std::memory_order_release);
         g_sound_requests.store(0, std::memory_order_release);
+        g_customization_open.store(0, std::memory_order_release);
+        ShotGUI_SetVisible(false);
         pthread_mutex_lock(&g_sound_mutex);
         if (g_sl_play) (void)(*g_sl_play)->SetPlayState(g_sl_play, SL_PLAYSTATE_STOPPED);
         if (g_sl_queue) (void)(*g_sl_queue)->Clear(g_sl_queue);
@@ -2649,12 +2671,14 @@ int32_t shotmeter_plugin_open_customization(void) {
     g_ui_touch_pointer_id.store(-1, std::memory_order_release);
     g_ui_touch_down.store(0, std::memory_order_release);
     g_ui_tap_consumed.store(g_ui_tap_sequence.load(std::memory_order_acquire), std::memory_order_release);
+    ShotGUI_SetVisible(true);
     g_customization_open.store(1, std::memory_order_release);
     return SHOTMETER_PLUGIN_OK;
 }
 
 extern "C" __attribute__((visibility("default")))
 int32_t shotmeter_plugin_close_customization(void) {
+    ShotGUI_SetVisible(false);
     g_customization_open.store(0, std::memory_order_release);
     g_ui_touch_down.store(0, std::memory_order_release);
     g_ui_touch_pointer_id.store(-1, std::memory_order_release);
