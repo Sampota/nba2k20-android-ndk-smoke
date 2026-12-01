@@ -1033,7 +1033,9 @@ set(_shotmeter_dobby_v71_agent_map
 file(WRITE "${_shotmeter_dobby_v71_agent_map}"
     "{ global: Agent_OnAttach; Agent_OnUnload; JNI_OnLoad; shotmeter_plugin_*; Shotmeter_GetApi; local: *; };")
 add_library(shotmeter_dobby_v71_green_fps_agent
-    SHARED src/shotmeter_dobby_v71_green_fps.cpp)
+    SHARED
+    src/shotmeter_dobby_v71_green_fps.cpp
+    src/shotmeter_gui_overlay.cpp)
 target_link_libraries(shotmeter_dobby_v71_green_fps_agent PRIVATE
     dobby_static ${android_log} ${android_dl} ${android_egl} ${android_glesv3} ${android_opensles}
     c++_shared)
