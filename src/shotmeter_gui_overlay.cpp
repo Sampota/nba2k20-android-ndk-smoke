@@ -416,12 +416,7 @@ static struct {
     float age = 0, burst = 0, clock = 0;
 } MF;
 
-// Touch tracking
-static struct {
-    bool down = false;
-    float x = 0, y = 0;
-    double t = 0;
-} TD;
+// Touch events are forwarded by the plugin's existing native input hook.
 
 static double nowSec() {
     timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
