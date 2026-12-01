@@ -35,6 +35,13 @@ static constexpr size_t kNestedSubitemArrayOffset = 0x30U;
 static constexpr size_t kNestedSubitemStride = 0x38U;
 static constexpr size_t kVideoSettingsSubitemIndex = 4U;
 static constexpr size_t kPotModSubitemIndex = 5U;
+// Exact clean libnba_clean_opt.so function used by the stock normal-item
+// selection path to register a destination page on the native cascade stack.
+static constexpr uintptr_t kNavigationMenuCascadePushOffset = 0x0F464CCULL;
+static constexpr size_t kPotModRuntimeSubitemOffset =
+    kNestedSubitemArrayOffset + kPotModSubitemIndex * kNestedSubitemStride;
+static_assert(kPotModRuntimeSubitemOffset == 0x148U,
+              "POT MOD runtime child offset must match NavigationMenu_SetupItems");
 static constexpr uint32_t kVideoSettingsSubitemNameCrc = 0x3BF5F1CAU;
 static constexpr uintptr_t kVideoSettingsSubitemSetupOffset = 0x199FAD0ULL;
 static constexpr uint32_t kPotModPageNameCrc = 0x53048095U;  // CRC32("POT MOD")
@@ -55,6 +62,8 @@ using DynamicLocalizeCtorFn = void (*)(void *);
 using DynamicLocalizeRegisterFn = void (*)(void *);
 using DynamicLocalizeAddFn = bool (*)(void *, uint32_t, const wchar_t *);
 using NativeSubitemPreFunctionFn = bool (*)(void *, void *);
+using NativeSubitemSelectFunctionFn = bool (*)(void *, void *);
+using NavigationMenuCascadePushFn = void (*)(void *, void *, const void *);
 
 static uintptr_t g_game_base = 0;
 static uint8_t *g_main_menu_descriptor = nullptr;
@@ -261,6 +270,29 @@ static bool build_native_pot_mod_page(void) {
 // child-record +0x18. NavigationMenu_SetupItems calls it while preparing the
 // parent row, passing the corresponding runtime child instance as argument 2.
 // Populate that runtime child's MENU pointer before the user can select it.
+// The stock nested-subitem selection path reads a bool callback at
+// runtime child +0x20, but unlike the normal row-selection path it does not
+// call NavigationMenu_Cascade_Push itself. Register the same native cascade
+// entry here before the engine switches to the child MENU. The setup callback
+// receives runtime child = parent runtime item + 0x30 + slot*0x38.
+static bool pot_mod_register_native_cascade(void *process_instance,
+                                             void *subitem) {
+    if (!process_instance || !subitem || !g_game_base ||
+        !g_pot_mod_page_descriptor)
+        return false;
+
+    auto *runtime_parent_item =
+        static_cast<uint8_t *>(subitem) - kPotModRuntimeSubitemOffset;
+    const auto cascade_push = reinterpret_cast<NavigationMenuCascadePushFn>(
+        g_game_base + kNavigationMenuCascadePushOffset);
+    cascade_push(process_instance, runtime_parent_item,
+                 g_pot_mod_page_descriptor);
+    POT_LOGI("Registered POT MOD native navigation cascade parent=%p page=%p",
+             static_cast<void *>(runtime_parent_item),
+             static_cast<void *>(g_pot_mod_page_descriptor));
+    return true;
+}
+
 static bool pot_mod_prepare_subitem(void *process_instance, void *subitem) {
     if (!process_instance || !subitem || !g_game_base)
         return false;
@@ -273,8 +305,16 @@ static bool pot_mod_prepare_subitem(void *process_instance, void *subitem) {
     auto *subitem_bytes = static_cast<uint8_t *>(subitem);
     memcpy(subitem_bytes + 0x08, &g_pot_mod_page_descriptor,
            sizeof(g_pot_mod_page_descriptor));
-    POT_LOGI("Prepared native POT MOD submenu page=%p",
-             static_cast<void *>(g_pot_mod_page_descriptor));
+
+    // This is the runtime selection/precondition callback consumed by
+    // NavigationMenu_SlideOn_Select at nested-child record +0x20.
+    const NativeSubitemSelectFunctionFn on_select =
+        &pot_mod_register_native_cascade;
+    memcpy(subitem_bytes + 0x20, &on_select, sizeof(on_select));
+
+    POT_LOGI("Prepared native POT MOD submenu page=%p select_callback=%p",
+             static_cast<void *>(g_pot_mod_page_descriptor),
+             reinterpret_cast<void *>(on_select));
     return true;
 }
 
