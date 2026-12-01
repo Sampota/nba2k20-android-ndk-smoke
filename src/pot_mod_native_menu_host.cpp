@@ -257,7 +257,7 @@ static bool build_native_pot_mod_page(void) {
     return true;
 }
 
-// This is the stock MENU_NAVIGATION_SUBITEM pre-function at +0x20.
+// This is the stock MENU_NAVIGATION_SUBITEM setup callback at +0x18.
 // NavigationMenu_SlideOn_Select invokes it before reading the MENU pointer at
 // +0x08, so the one-row page can be built lazily at the exact selection point.
 static bool pot_mod_prepare_subitem(void *process_instance, void *subitem) {
@@ -348,9 +348,10 @@ static bool install_native_pot_mod_subitem(void) {
     const NativeSubitemPreFunctionFn prepare = &pot_mod_prepare_subitem;
     memset(pot_mod_subitem, 0, kNestedSubitemStride);
     memcpy(pot_mod_subitem + 0x00, &pot_mod_name_crc, sizeof(pot_mod_name_crc));
-    // +0x20 is the native subitem pre-function called on selection.
-    // It lazily fills +0x08 with the custom MENU descriptor.
-    memcpy(pot_mod_subitem + 0x20, &prepare, sizeof(prepare));
+    // The engine reads this setup callback from child-record +0x18
+    // (parent-row +0x48 + slot*0x38), then calls it with the runtime
+    // child instance. It fills that runtime child's +0x08 MENU pointer.
+    memcpy(pot_mod_subitem + 0x18, &prepare, sizeof(prepare));
 
     g_menu_install_state.store(2U, std::memory_order_release);
     POT_LOGI("Installed POT MOD as OPTIONS nested child slot 5 after VIDEO SETTINGS; parent=%p child=%p",
