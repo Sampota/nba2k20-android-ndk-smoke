@@ -17,8 +17,9 @@
 // All offsets are relative to the clean ARM64 libnba_clean_opt.so build.
 static constexpr uintptr_t kSlideOnNavMainMenuDescriptorOffset = 0x2AA6EC0ULL;
 static constexpr uintptr_t kMainMenuRowsOffset = 0x2AA2578ULL;
-// OptionsMenu_Coaching: page type 7 with the common settings/navigation event path.
-static constexpr uintptr_t kOptionsMenuPageTemplateOffset = 0x273A900ULL;
+// Keep the page descriptor and row template from the same native page family.
+// Gameplay provides the type-1 toggle row used by POT MOD.
+static constexpr uintptr_t kOptionsMenuPageTemplateOffset = 0x273A008ULL;
 static constexpr uintptr_t kGameplayToggleRowTemplateOffset = 0x273A9E0ULL;
 // MENU_OPTION_ITEM_TOGGLE_INTERFACE constructor (not BOOLRADIOBUTTON).
 static constexpr uintptr_t kToggleInterfaceConstructorOffset = 0x0F3F3ACULL;
@@ -70,6 +71,8 @@ static_assert(sizeof(char16_t) == 2U, "The game localization API requires 16-bit
 static const char16_t g_pot_mod_localize_text[] = u"POT MOD";
 static const char16_t g_shotmeter_localize_text[] = u"SHOTMETER";
 static std::atomic<uint32_t> g_localization_install_state{0};
+// Drawing the menu must be read-only and must never trigger a dlopen/API retry.
+static std::atomic<uint32_t> g_shotmeter_enabled_cache{0};
 
 static bool install_native_dynamic_localization(void) {
     uint32_t expected = 0;
@@ -172,13 +175,18 @@ static void start_native_dynamic_localization_worker(void) {
 
 static bool pot_mod_toggle_get_enabled(void) {
     uint32_t enabled = 0;
-    return PotMod_Shotmeter_GetEnabled(&enabled) == SHOTMETER_PLUGIN_OK &&
-           enabled != 0U;
+    if (PotMod_Shotmeter_GetEnabled(&enabled) == SHOTMETER_PLUGIN_OK) {
+        g_shotmeter_enabled_cache.store(enabled != 0U ? 1U : 0U,
+                                        std::memory_order_release);
+    }
+    return g_shotmeter_enabled_cache.load(std::memory_order_acquire) != 0U;
 }
 
 static bool pot_mod_toggle_increment(void) {
     if (pot_mod_toggle_get_enabled()) return true;
     const int32_t status = PotMod_Shotmeter_SetEnabled(1U);
+    if (status == SHOTMETER_PLUGIN_OK)
+        g_shotmeter_enabled_cache.store(1U, std::memory_order_release);
     POT_LOGI("SHOTMETER ON request status=%d", status);
     return status == SHOTMETER_PLUGIN_OK;
 }
@@ -186,6 +194,8 @@ static bool pot_mod_toggle_increment(void) {
 static bool pot_mod_toggle_decrement(void) {
     if (!pot_mod_toggle_get_enabled()) return true;
     const int32_t status = PotMod_Shotmeter_SetEnabled(0U);
+    if (status == SHOTMETER_PLUGIN_OK)
+        g_shotmeter_enabled_cache.store(0U, std::memory_order_release);
     POT_LOGI("SHOTMETER OFF request status=%d", status);
     return status == SHOTMETER_PLUGIN_OK;
 }
@@ -193,8 +203,9 @@ static bool pot_mod_toggle_decrement(void) {
 static void pot_mod_toggle_draw_value(GAMETEXT *game_text) {
     if (!game_text || g_game_base == 0) return;
 
-    uint32_t enabled = 0;
-    (void)PotMod_Shotmeter_GetEnabled(&enabled);
+    // Use a host-side cache; GetEnabled may dlopen/retry plugin initialization,
+    // which is not safe to do from a frame-time UI draw callback.
+    const uint32_t enabled = g_shotmeter_enabled_cache.load(std::memory_order_acquire);
     const auto get_value_string = reinterpret_cast<NativeValueStringFn>(
         g_game_base + kToggleValueStringFunctionOffset);
     const auto draw_text = reinterpret_cast<NativeTextDrawFn>(
@@ -398,5 +409,11 @@ void PotMod_MainLibraryStartup(void) {
     POT_LOGI("POT MOD startup reached; waiting for native localization before menu installation");
     start_native_dynamic_localization_worker();
     const int32_t plugin_status = PotMod_Shotmeter_Initialize();
+    if (plugin_status == SHOTMETER_PLUGIN_OK) {
+        uint32_t enabled = 0;
+        if (PotMod_Shotmeter_GetEnabled(&enabled) == SHOTMETER_PLUGIN_OK)
+            g_shotmeter_enabled_cache.store(enabled != 0U ? 1U : 0U,
+                                            std::memory_order_release);
+    }
     POT_LOGI("Shotmeter plugin initialization request status=%d", plugin_status);
 }
