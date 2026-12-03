@@ -264,6 +264,7 @@ static bool build_native_pot_mod_page(void) {
     memcpy(page_descriptor + 0x60, &page_rows, sizeof(page_rows));
     const uint32_t one_row = 1U;
     memcpy(page_descriptor + 0xB4, &one_row, sizeof(one_row));
+    POT_LOGI("POT MOD page uses matching Gameplay descriptor and toggle-row templates");
 
     // Preserve the copied page identity/header fields. The native submenu
     // selector obtains the visible next-page name from the child record and
