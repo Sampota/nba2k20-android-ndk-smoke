@@ -3,6 +3,8 @@ name: POT MOD in-place main ELF injection objects
 on:
   push:
     branches: [pot-mod-plugin-api-v1]
+  pull_request:
+    branches: [pot-mod-plugin-api-v1]
   workflow_dispatch:
 
 jobs:
