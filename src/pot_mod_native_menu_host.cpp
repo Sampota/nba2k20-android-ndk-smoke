@@ -17,19 +17,14 @@
 // All offsets are relative to the clean ARM64 libnba_clean_opt.so build.
 static constexpr uintptr_t kSlideOnNavMainMenuDescriptorOffset = 0x2AA6EC0ULL;
 static constexpr uintptr_t kMainMenuRowsOffset = 0x2AA2578ULL;
-// OptionsMenu_GamePlay: native 0xE0-byte page descriptor.
-static constexpr uintptr_t kOneRowMenuTemplateOffset = 0x273A008ULL;
+// OptionsMenu_Coaching: page type 7 with the common settings/navigation event path.
+static constexpr uintptr_t kOptionsMenuPageTemplateOffset = 0x273A900ULL;
 static constexpr uintptr_t kGameplayToggleRowTemplateOffset = 0x273A9E0ULL;
 // MENU_OPTION_ITEM_TOGGLE_INTERFACE constructor (not BOOLRADIOBUTTON).
 static constexpr uintptr_t kToggleInterfaceConstructorOffset = 0x0F3F3ACULL;
 // Returns the game's localized OFF/ON value string for a boolean setting.
 static constexpr uintptr_t kToggleValueStringFunctionOffset = 0x0DFCEA0ULL;
 static constexpr uintptr_t kVcTextDrawPltOffset = 0x00BC9040ULL;
-// Native process-stack menu path, verified against the SEB MOD reference.
-static constexpr uintptr_t kProcessDoesMenuExistOffset = 0x0F25D24ULL;
-static constexpr uintptr_t kProcessPushToOffset = 0x0F47384ULL;
-static constexpr uintptr_t kMenuSetPageTextOffset = 0x0F3EB74ULL;
-
 static constexpr size_t kMenuDescriptorBytes = 0xE0U;
 static constexpr size_t kOptionRowBytes = 0x38U;
 static constexpr size_t kMainMenuRowStride = 0xEA8U;
@@ -60,11 +55,8 @@ using NativeValueStringFn = uint32_t (*)(int32_t);
 using NativeTextDrawFn = void (*)(void *, uint32_t, void *);
 using DynamicLocalizeCtorFn = void (*)(void *);
 using DynamicLocalizeRegisterFn = void (*)(void *);
-using DynamicLocalizeAddFn = bool (*)(void *, uint32_t, const wchar_t *);
-using NativeSubitemPreFunctionFn = bool (*)(void *, void *);
-using ProcessDoesMenuExistFn = bool (*)(const void *, const void *);
-using ProcessPushToFn = void (*)(void *, const void *);
-using MenuSetPageTextFn = void (*)(void *, uint32_t);
+using DynamicLocalizeAddFn = bool (*)(void *, uint32_t, const char16_t *);
+using NativeSubitemSetupFn = bool (*)(void *, void *);
 
 static uintptr_t g_game_base = 0;
 static uint8_t *g_main_menu_descriptor = nullptr;
@@ -74,8 +66,9 @@ static uint8_t *g_pot_mod_page_rows = nullptr;
 static uint8_t *g_pot_mod_toggle_interface = nullptr;
 alignas(16) static uint8_t g_pot_mod_localize_object[kDynamicLocalizeObjectBytes]{};
 alignas(16) static uint8_t g_shotmeter_localize_object[kDynamicLocalizeObjectBytes]{};
-static const wchar_t g_pot_mod_localize_text[] = L"POT MOD";
-static const wchar_t g_shotmeter_localize_text[] = L"SHOTMETER";
+static_assert(sizeof(char16_t) == 2U, "The game localization API requires 16-bit UTF-16 code units");
+static const char16_t g_pot_mod_localize_text[] = u"POT MOD";
+static const char16_t g_shotmeter_localize_text[] = u"SHOTMETER";
 static std::atomic<uint32_t> g_localization_install_state{0};
 
 static bool install_native_dynamic_localization(void) {
@@ -154,6 +147,9 @@ static void *pot_mod_localization_worker(void *) {
             vcui_prev != vcui_localize_node && vcui_next != vcui_localize_node) {
             if (install_native_dynamic_localization()) {
                 POT_LOGI("Native localization is ready");
+                const bool installed = install_native_pot_mod_subitem();
+                POT_LOGI("POT MOD native cascade installation result=%u",
+                         installed ? 1U : 0U);
             }
             return nullptr;
         }
@@ -215,7 +211,7 @@ static bool build_native_pot_mod_page(void) {
     if (!g_game_base) return false;
 
     auto *page_template = reinterpret_cast<const uint8_t *>(
-        g_game_base + kOneRowMenuTemplateOffset);
+        g_game_base + kOptionsMenuPageTemplateOffset);
     auto *row_template = reinterpret_cast<const uint8_t *>(
         g_game_base + kGameplayToggleRowTemplateOffset);
 
@@ -258,12 +254,12 @@ static bool build_native_pot_mod_page(void) {
     const uint32_t one_row = 1U;
     memcpy(page_descriptor + 0xB4, &one_row, sizeof(one_row));
 
-    // Preserve the copied native page header, including +0x0C. That field is
-    // not the page-title CRC: the SEB reference uses Process_PushTo followed
-    // by Menu_SetPageText on the active process stack entry.
+    // Preserve the copied page identity/header fields. The native submenu
+    // selector obtains the visible next-page name from the child record and
+    // runtime child metadata; this descriptor's +0x0C identity is not changed.
     //
-    // These allocations intentionally live for the process lifetime because
-    // Process_PushTo stores the MENU pointer on the native process stack.
+    // The page, row, and toggle interface remain valid for process lifetime.
+    // The native OptionsMenu code owns only its temporary OPTIONS_ROW cells.
     g_pot_mod_page_descriptor = page_descriptor;
     g_pot_mod_page_rows = page_rows;
     g_pot_mod_toggle_interface = toggle_interface;
@@ -271,42 +267,11 @@ static bool build_native_pot_mod_page(void) {
     return true;
 }
 
-// Selection callback installed in the runtime child at +0x20. This mirrors
-// the SEB reference: use the engine's process stack, never the navigation
-// cascade stack. Returning false tells NavigationMenu_SlideOn_Select to stop
-// its built-in MENU/Cascade path after our page has been opened.
-static bool pot_mod_open_page(void *process_instance, void *) {
-    if (!process_instance || !g_pot_mod_page_descriptor || !g_game_base)
-        return false;
-
-    const auto does_menu_exist = reinterpret_cast<ProcessDoesMenuExistFn>(
-        g_game_base + kProcessDoesMenuExistOffset);
-    const auto push_to = reinterpret_cast<ProcessPushToFn>(
-        g_game_base + kProcessPushToOffset);
-    const auto set_page_text = reinterpret_cast<MenuSetPageTextFn>(
-        g_game_base + kMenuSetPageTextOffset);
-
-    if (!does_menu_exist(process_instance, g_pot_mod_page_descriptor)) {
-        push_to(process_instance, g_pot_mod_page_descriptor);
-    }
-
-    // Set the title only after Process_PushTo has made this the current page.
-    // Never write a title CRC into the copied MENU descriptor's +0x0C field.
-    if (does_menu_exist(process_instance, g_pot_mod_page_descriptor)) {
-        set_page_text(process_instance, kPotModPageNameCrc);
-        POT_LOGI("Opened POT MOD with native Process_PushTo; page title set");
-    } else {
-        POT_LOGE("Process_PushTo did not place POT MOD on the process stack");
-    }
-
-    // false is deliberate: skip the selector's normal Cascade_Push branch.
-    return false;
-}
-
-// Setup callback stored in the static child record at +0x18. The engine calls
-// it while preparing the OPTIONS parent row, passing the runtime child as arg2.
-// Install our selection callback at runtime child +0x20; leave its MENU pointer
-// at +0x08 empty so the stock navigation cascade cannot run.
+// Static submenu setup callback at child-record +0x18. The game invokes it
+// while preparing the OPTIONS navigation row, passing the runtime child as
+// argument 2. Supply the native destination MENU and its next-page title CRC;
+// leave runtime +0x20 (the pre-selection callback) untouched so the stock
+// selector follows its normal submenu cascade and Back-stack handling.
 static bool pot_mod_prepare_subitem(void *process_instance, void *subitem) {
     if (!process_instance || !subitem || !g_game_base)
         return false;
@@ -317,10 +282,11 @@ static bool pot_mod_prepare_subitem(void *process_instance, void *subitem) {
     }
 
     auto *subitem_bytes = static_cast<uint8_t *>(subitem);
-    const NativeSubitemPreFunctionFn selection_callback = &pot_mod_open_page;
-    memcpy(subitem_bytes + 0x20, &selection_callback,
-           sizeof(selection_callback));
-    POT_LOGI("Prepared Process_PushTo callback for POT MOD submenu page=%p",
+    const uint32_t next_menu_crc = kPotModPageNameCrc;
+    memcpy(subitem_bytes + 0x08, &g_pot_mod_page_descriptor,
+           sizeof(g_pot_mod_page_descriptor));
+    memcpy(subitem_bytes + 0x28, &next_menu_crc, sizeof(next_menu_crc));
+    POT_LOGI("Prepared native POT MOD destination and title page=%p",
              static_cast<void *>(g_pot_mod_page_descriptor));
     return true;
 }
@@ -393,15 +359,16 @@ static bool install_native_pot_mod_subitem(void) {
     }
 
     const uint32_t pot_mod_name_crc = kPotModPageNameCrc;
-    const NativeSubitemPreFunctionFn prepare = &pot_mod_prepare_subitem;
+    const uint32_t pot_mod_page_title_crc = kPotModPageNameCrc;
+    const NativeSubitemSetupFn setup = &pot_mod_prepare_subitem;
     memset(pot_mod_subitem, 0, kNestedSubitemStride);
     memcpy(pot_mod_subitem + 0x00, &pot_mod_name_crc, sizeof(pot_mod_name_crc));
-    // The engine reads this setup callback from child-record +0x18
-    // (parent-row +0x48 + slot*0x38), then calls it with the runtime child.
-    // The setup callback installs a custom selection callback at runtime +0x20.
-    // That callback uses Process_DoesMenuExist/Process_PushTo and returns false
-    // to prevent the standard nested navigation cascade.
-    memcpy(pot_mod_subitem + 0x18, &prepare, sizeof(prepare));
+    // Static child +0x18 is the setup callback; static child +0x20 is the
+    // next-page name CRC consumed by the native selector. The setup callback
+    // fills the runtime child's MENU pointer (+0x08) and title CRC (+0x28).
+    memcpy(pot_mod_subitem + 0x18, &setup, sizeof(setup));
+    memcpy(pot_mod_subitem + 0x20, &pot_mod_page_title_crc,
+           sizeof(pot_mod_page_title_crc));
 
     g_menu_install_state.store(2U, std::memory_order_release);
     POT_LOGI("Installed POT MOD as OPTIONS nested child slot 5 after VIDEO SETTINGS; parent=%p child=%p",
@@ -428,10 +395,7 @@ void PotMod_MainLibraryStartup(void) {
              reinterpret_cast<void *>(g_game_base),
              reinterpret_cast<void *>(g_main_menu_descriptor));
 
-    POT_LOGI("POT MOD startup reached; attaching to OPTIONS nested subitem slot 5");
-    const bool installed = install_native_pot_mod_subitem();
-    POT_LOGI("POT MOD nested subitem installation result=%u", installed ? 1U : 0U);
-
+    POT_LOGI("POT MOD startup reached; waiting for native localization before menu installation");
     start_native_dynamic_localization_worker();
     const int32_t plugin_status = PotMod_Shotmeter_Initialize();
     POT_LOGI("Shotmeter plugin initialization request status=%d", plugin_status);
