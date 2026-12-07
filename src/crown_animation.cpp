@@ -391,7 +391,7 @@ static bool crownInit() {
 
 // An excellent shot (hit in the green zone) starts the crown. Other results are ignored.
 static void crownOnResult(int result) {
-    if (result == HORN_EXCELLENT) C.animT = 0.0f;
+    if (C.enabled && result == HORN_EXCELLENT) C.animT = 0.0f;
 }
 
 static void crownStep(float dt) {
