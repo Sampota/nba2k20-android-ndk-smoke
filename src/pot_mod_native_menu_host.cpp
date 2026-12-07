@@ -280,9 +280,9 @@ static bool build_native_pot_mod_page(void) {
 
 // Static submenu setup callback at child-record +0x18. The game invokes it
 // while preparing the OPTIONS navigation row, passing the runtime child as
-// argument 2. Supply the native destination MENU and its next-page title CRC;
-// leave runtime +0x20 (the pre-selection callback) untouched so the stock
-// selector follows its normal submenu cascade and Back-stack handling.
+// argument 2. The selector's runtime +0x20 field is an optional function
+// pointer, while +0x28 is the next-page title CRC. Keep the callback null and
+// supply only the destination MENU and title, letting the stock cascade run.
 static bool pot_mod_prepare_subitem(void *process_instance, void *subitem) {
     if (!process_instance || !subitem || !g_game_base)
         return false;
@@ -293,12 +293,16 @@ static bool pot_mod_prepare_subitem(void *process_instance, void *subitem) {
     }
 
     auto *subitem_bytes = static_cast<uint8_t *>(subitem);
+    const uintptr_t no_preselect_callback = 0U;
     const uint32_t next_menu_crc = kPotModPageNameCrc;
     memcpy(subitem_bytes + 0x08, &g_pot_mod_page_descriptor,
            sizeof(g_pot_mod_page_descriptor));
+    memcpy(subitem_bytes + 0x20, &no_preselect_callback,
+           sizeof(no_preselect_callback));
     memcpy(subitem_bytes + 0x28, &next_menu_crc, sizeof(next_menu_crc));
-    POT_LOGI("Prepared native POT MOD destination and title page=%p",
-             static_cast<void *>(g_pot_mod_page_descriptor));
+    POT_LOGI("Prepared native POT MOD destination page=%p callback=%p title_crc=%08x",
+             static_cast<void *>(g_pot_mod_page_descriptor),
+             reinterpret_cast<void *>(no_preselect_callback), next_menu_crc);
     return true;
 }
 
@@ -370,16 +374,15 @@ static bool install_native_pot_mod_subitem(void) {
     }
 
     const uint32_t pot_mod_name_crc = kPotModPageNameCrc;
-    const uint32_t pot_mod_page_title_crc = kPotModPageNameCrc;
     const NativeSubitemSetupFn setup = &pot_mod_prepare_subitem;
     memset(pot_mod_subitem, 0, kNestedSubitemStride);
     memcpy(pot_mod_subitem + 0x00, &pot_mod_name_crc, sizeof(pot_mod_name_crc));
-    // Static child +0x18 is the setup callback; static child +0x20 is the
-    // next-page name CRC consumed by the native selector. The setup callback
-    // fills the runtime child's MENU pointer (+0x08) and title CRC (+0x28).
+    // Static child +0x18 is the setup callback. Static +0x20 must remain
+    // zero: the selector treats the corresponding runtime +0x20 field as
+    // an optional pre-selection function pointer and calls it when non-null.
+    // The setup callback supplies runtime MENU (+0x08), null callback (+0x20),
+    // and title CRC (+0x28).
     memcpy(pot_mod_subitem + 0x18, &setup, sizeof(setup));
-    memcpy(pot_mod_subitem + 0x20, &pot_mod_page_title_crc,
-           sizeof(pot_mod_page_title_crc));
 
     g_menu_install_state.store(2U, std::memory_order_release);
     POT_LOGI("Installed POT MOD as OPTIONS nested child slot 5 after VIDEO SETTINGS; parent=%p child=%p",
