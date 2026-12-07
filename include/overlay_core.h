@@ -26,6 +26,8 @@ bool Overlay_ModuleReady(const char *name);
 void Overlay_Step(float dt);
 void Overlay_Draw(int width, int height);
 void Overlay_NotifyResult(int result);
+void Overlay_SetMeterAnchor(float center_x_gl, float center_y_gl);
+bool Overlay_GetMeterAnchor(float *center_x_gl, float *center_y_gl);
 
 #ifdef __cplusplus
 extern "C" {
