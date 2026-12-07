@@ -2057,6 +2057,12 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
     const uint32_t selectedDesign = g_selected_design.load(std::memory_order_acquire);
     const uint32_t selectedGreenFx = g_selected_green_animation.load(std::memory_order_acquire);
     const bool overlayReady = Overlay_Initialize();
+    const float swordAnchorScale =
+        (160.0f * std::max(0.72f, std::min(1.35f, surfaceH / 720.0f))) / 319.0f;
+    const float swordAnchorX = static_cast<float>(ax) +
+        (43.0f + kMeterShiftDesignX) * swordAnchorScale;
+    const float swordAnchorY = static_cast<float>(ay) - 111.5f * swordAnchorScale;
+    Overlay_SetMeterAnchor(swordAnchorX, swordAnchorY);
     const bool swordReady = overlayReady && Overlay_ModuleReady("sword_meter");
     const bool useSword = selectedDesign == 1U && swordReady;
 
