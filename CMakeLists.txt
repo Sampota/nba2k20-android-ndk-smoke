@@ -914,7 +914,7 @@ target_link_libraries(shotmeter_dobby_v66_clean_release_agent PRIVATE
     dobby_static ${android_log} ${android_dl} ${android_egl} ${android_glesv3} ${android_opensles})
 target_compile_features(shotmeter_dobby_v66_clean_release_agent PRIVATE cxx_std_17)
 target_compile_options(shotmeter_dobby_v66_clean_release_agent PRIVATE
-    -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-but-set-variable -Wno-unused-parameter -fvisibility=hidden)
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-const-variable -fvisibility=hidden)
 target_link_options(shotmeter_dobby_v66_clean_release_agent PRIVATE
     ${_shadowhook_arch_link_flags}
     -Wl,--exclude-libs,ALL
@@ -1026,11 +1026,11 @@ set_target_properties(shotmeter_dobby_v70_native_constructor_no_vm_agent PROPERT
     VISIBILITY_INLINES_HIDDEN YES)
 
 
-# v71 reduces per-fragment green-flame texture work while preserving the v70
-# automatic ELF-constructor bootstrap and all meter/banner/audio behavior.
-set(_shotmeter_dobby_v71_agent_map
-    "${CMAKE_CURRENT_BINARY_DIR}/shotmeter-agent-dobby-v71.map.txt")
-file(WRITE "${_shotmeter_dobby_v71_agent_map}"
+# v91 adds selectable meter/effect modules while preserving the v71 hook,
+# probability, audio and automatic-bootstrap implementation.
+set(_shotmeter_dobby_v91_agent_map
+    "${CMAKE_CURRENT_BINARY_DIR}/shotmeter-agent-dobby-v91.map.txt")
+file(WRITE "${_shotmeter_dobby_v91_agent_map}"
     "{ global: Agent_OnAttach; Agent_OnUnload; JNI_OnLoad; shotmeter_plugin_*; Shotmeter_GetApi; local: *; };")
 set_source_files_properties(
     src/sword_meter.cpp
@@ -1057,7 +1057,7 @@ target_link_options(shotmeter_dobby_v91_selectable_agent PRIVATE
     -Wl,--no-as-needed
     -Wl,--exclude-libs,ALL
     -Wl,--gc-sections
-    "-Wl,--version-script=${_shotmeter_dobby_v71_agent_map}")
+    "-Wl,--version-script=${_shotmeter_dobby_v91_agent_map}")
 set_target_properties(shotmeter_dobby_v91_selectable_agent PROPERTIES
     OUTPUT_NAME "shotmeter-v91"
     NO_SONAME YES
