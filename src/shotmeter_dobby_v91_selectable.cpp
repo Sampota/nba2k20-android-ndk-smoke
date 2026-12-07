@@ -1958,7 +1958,8 @@ static void release_event_proxy(void *actor, int32_t timing, float arg0, float a
             store_float(g_perfect_raw_reference_bits,
                 old_reference * 0.80f + raw_before * 0.20f);
         }
-        request_perfect_sound();
+        if (g_selected_audio.load(std::memory_order_acquire) == 0U)
+            request_perfect_sound();
     }
 }
 
