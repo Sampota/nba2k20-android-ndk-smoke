@@ -1464,7 +1464,7 @@ static void draw_horn(int surfaceW, int surfaceH, int anchorX, int anchorY,
         glGetVertexAttribPointerv(0, GL_VERTEX_ATTRIB_ARRAY_POINTER, &a0Pointer);
     }
 
-    const float scale = (160.0f * std::max(0.72f, std::min(1.35f, surfaceH / 720.0f))) / 319.0f;
+    const float scale = (160.0f * std::max(0.72f, std::min(1.35f, static_cast<float>(sh) / 720.0f))) / 319.0f;
     /* Retain the v50-v53 anchor math, but shift farther right to clear the shooting hand. */
     const float meterShiftX = kMeterShiftDesignX * scale;
     const float meterShiftDown = 0.5f * scale;
