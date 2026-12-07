@@ -2109,10 +2109,21 @@ __attribute__((noinline))
 static void draw_customization_ui(EGLDisplay display, EGLSurface surface);
 
 static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
-    if (g_customization_open.load(std::memory_order_acquire) != 0)
+    if (g_customization_open.load(std::memory_order_acquire) != 0) {
+        // Keep normalized native touch coordinates convertible to GUI pixels
+        // even before the player has taken a shot (draw_overlay is then idle).
+        EGLint width = 0, height = 0;
+        if (surface != EGL_NO_SURFACE &&
+            eglQuerySurface(display, surface, EGL_WIDTH, &width) == EGL_TRUE &&
+            eglQuerySurface(display, surface, EGL_HEIGHT, &height) == EGL_TRUE &&
+            width > 0 && height > 0) {
+            g_surface_w.store(width, std::memory_order_release);
+            g_surface_h.store(height, std::memory_order_release);
+        }
         ShotGUI_Render(display, surface);
-    else
+    } else {
         draw_overlay(display, surface);
+    }
     return g_original_swap ? g_original_swap(display, surface) : EGL_FALSE;
 }
 
