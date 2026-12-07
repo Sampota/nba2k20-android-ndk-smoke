@@ -609,6 +609,9 @@ static GLuint linkTextProgram() {
 static bool initGL() {
     const char* ver = (const char*)glGetString(GL_VERSION);
     G.es3 = ver && strstr(ver, "OpenGL ES 3");
+    __android_log_print(ANDROID_LOG_INFO, SHOTGUI_LOG_TAG,
+                        "initGL context version=%s es3=%d",
+                        ver ? ver : "(null)", G.es3 ? 1 : 0);
 
     G.progRect = linkProgram(VS_QUAD, FS_RECT);
     if (!G.progRect) return false;
@@ -622,31 +625,27 @@ static bool initGL() {
     G.rShadowBlur = glGetUniformLocation(G.progRect, "uShadowBlur");
     G.rShadowColor= glGetUniformLocation(G.progRect, "uShadowColor");
 
+    // The panel itself only requires the rectangle shader. Optional text and
+    // animation shader failures must not hide the entire customization panel.
     G.progText = linkTextProgram();
-    if (!G.progText) return false;
-    G.tFont = glGetUniformLocation(G.progText, "uFont");
-
+    if (G.progText) G.tFont = glGetUniformLocation(G.progText, "uFont");
+    else __android_log_print(ANDROID_LOG_WARN, SHOTGUI_LOG_TAG,
+                             "Text shader unavailable; panel draws without labels");
     G.progHorn = linkProgram(VS_QUAD, FS_HORN);
-    if (!G.progHorn) return false;
-    G.hOrigin  = glGetUniformLocation(G.progHorn, "uOrigin");
-    G.hScale   = glGetUniformLocation(G.progHorn, "uScale");
-    G.hFill    = glGetUniformLocation(G.progHorn, "uFill");
-    G.hPulse   = glGetUniformLocation(G.progHorn, "uPulse");
-    G.hFlash   = glGetUniformLocation(G.progHorn, "uFlash");
-    G.hAlpha   = glGetUniformLocation(G.progHorn, "uAlpha");
-    G.hDirFill = glGetUniformLocation(G.progHorn, "uDirFill");
-    G.hDirCap  = glGetUniformLocation(G.progHorn, "uDirCap");
-    G.hTint    = glGetUniformLocation(G.progHorn, "uTint");
-
+    if (G.progHorn) {
+        G.hOrigin=glGetUniformLocation(G.progHorn,"uOrigin"); G.hScale=glGetUniformLocation(G.progHorn,"uScale");
+        G.hFill=glGetUniformLocation(G.progHorn,"uFill"); G.hPulse=glGetUniformLocation(G.progHorn,"uPulse");
+        G.hFlash=glGetUniformLocation(G.progHorn,"uFlash"); G.hAlpha=glGetUniformLocation(G.progHorn,"uAlpha");
+        G.hDirFill=glGetUniformLocation(G.progHorn,"uDirFill"); G.hDirCap=glGetUniformLocation(G.progHorn,"uDirCap");
+        G.hTint=glGetUniformLocation(G.progHorn,"uTint");
+    } else __android_log_print(ANDROID_LOG_WARN, SHOTGUI_LOG_TAG,"Horn preview shader unavailable; panel remains enabled");
     G.progFlame = linkProgram(VS_QUAD, FS_FLAME);
-    if (!G.progFlame) return false;
-    G.fNoise  = glGetUniformLocation(G.progFlame, "uNoise");
-    G.fOrigin = glGetUniformLocation(G.progFlame, "uOrigin");
-    G.fPx     = glGetUniformLocation(G.progFlame, "uPx");
-    G.fTime   = glGetUniformLocation(G.progFlame, "uTime");
-    G.fPower  = glGetUniformLocation(G.progFlame, "uPower");
-    G.fFlash  = glGetUniformLocation(G.progFlame, "uFlash");
-    G.fAlpha  = glGetUniformLocation(G.progFlame, "uAlpha");
+    if (G.progFlame) {
+        G.fNoise=glGetUniformLocation(G.progFlame,"uNoise"); G.fOrigin=glGetUniformLocation(G.progFlame,"uOrigin");
+        G.fPx=glGetUniformLocation(G.progFlame,"uPx"); G.fTime=glGetUniformLocation(G.progFlame,"uTime");
+        G.fPower=glGetUniformLocation(G.progFlame,"uPower"); G.fFlash=glGetUniformLocation(G.progFlame,"uFlash");
+        G.fAlpha=glGetUniformLocation(G.progFlame,"uAlpha");
+    } else __android_log_print(ANDROID_LOG_WARN, SHOTGUI_LOG_TAG,"Flame preview shader unavailable; panel remains enabled");
 
     // shared quad
     static const float quad[8] = {-1,-1, 1,-1, -1,1, 1,1};
@@ -718,6 +717,9 @@ static bool initGL() {
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
+    __android_log_print(ANDROID_LOG_INFO, SHOTGUI_LOG_TAG,
+                        "initGL ready rect=%u text=%u horn=%u flame=%u",
+                        G.progRect, G.progText, G.progHorn, G.progFlame);
     return true;
 }
 
@@ -876,7 +878,7 @@ static void addTextCenteredXY(float dcx, float dcy, float charScale, Color c, co
 }
 
 static void flushText() {
-    if (G.textVerts.empty()) return;
+    if (!G.progText || G.textVerts.empty()) return;
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(G.progText);
@@ -918,7 +920,7 @@ static void stepHorn(float dt) {
 }
 
 static void drawHornInRect(int vx, int vy, int vw, int vh) {
-    if (MH.phase == 0 && MH.fill <= 0.001f) return;
+    if (!G.progHorn || (MH.phase == 0 && MH.fill <= 0.001f)) return;
 
     const float kAngBot = 1.1135f, kAngTop = -0.9931f, kWinLo = 0.900f;
     float th = kAngBot + (kAngTop - kAngBot) * MH.fill;
@@ -960,7 +962,7 @@ static void stepFlame(float dt) {
 }
 
 static void drawFlameInRect(int vx, int vy, int vw, int vh) {
-    if (MF.phase != 1) return;
+    if (!G.progFlame || MF.phase != 1) return;
     float hot = 1.0f;
     if (MF.age > 1.5f) {
         float u = (MF.age - 1.5f) / 0.9f;

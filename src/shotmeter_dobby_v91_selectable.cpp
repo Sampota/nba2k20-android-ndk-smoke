@@ -45,7 +45,11 @@ extern "C" void CrownAnimation_SetEnabled(bool enabled);
 
 
 // v67 CI output-path verification was corrected in the companion workflow.
-#if defined(SHOTMETER_BUILD_V92)
+#if defined(SHOTMETER_BUILD_V93)
+#define LOG_TAG "ShotmeterDobbyV93"
+#define SHOTMETER_BUILD_LABEL "v93"
+#define DIAG_NAME "shotmeter.dobby-v93-gui-render-nav-safety"
+#elif defined(SHOTMETER_BUILD_V92)
 #define LOG_TAG "ShotmeterDobbyV92"
 #define SHOTMETER_BUILD_LABEL "v92"
 #define DIAG_NAME "shotmeter.dobby-v92-touch-gui-fix"
@@ -73,7 +77,6 @@ static const char kBalancedDiceSymbol[] = "_Z30PHY_LaunchShotBalancedDiceRollP8A
 static const char kGetLocationSymbol[] = "_ZNK8AI_ACTOR11GetLocationEPDv4_f";
 static const char kDistanceSymbol[] = "_Z32MTH_GetDistanceFromPointToBasketPKDv4_f";
 static const char kGradeSymbol[] = "_Z40JumpshotFeedback_TranslatePercentToGradeff";
-static const char kSlideBackSymbol[] = "_Z27NavigationMenu_SlideOn_BackP16PROCESS_INSTANCE";
 
 using DoDrawFn = void (*)(void *, void *);
 using HeadFn = void (*)(void *, float *);
@@ -86,7 +89,6 @@ using BalancedDiceFn = void (*)(void *, void *, int32_t, float, bool, int32_t, i
 using GetLocationFn = void (*)(const void *, float *);
 using DistanceFn = float (*)(const float *);
 using GradeFn = int32_t (*)(float, float);
-using SlideBackFn = void (*)(void *);
 
 static void *g_game = nullptr;
 static const char *g_game_name = "not-found";
@@ -122,10 +124,7 @@ static void *g_balanced_dice_address = nullptr;
 static void *g_get_location_address = nullptr;
 static void *g_distance_address = nullptr;
 static void *g_grade_address = nullptr;
-static void *g_slide_back_address = nullptr;
 static BalancedDiceFn g_original_balanced_dice = nullptr;
-static SlideBackFn g_original_slide_back = nullptr;
-static int g_slide_back_hook_code = -999;
 static GetLocationFn g_get_location = nullptr;
 static DistanceFn g_get_distance = nullptr;
 static GradeFn g_translate_grade = nullptr;
@@ -529,61 +528,8 @@ static void do_draw_proxy(void *component, void *actor) {
     if (original) original(component, actor);
 }
 
-/* Read-only navigation probe. The native Back handler chooses between a
-   cascade pop and a process-stack pop based on these runtime fields. Logging
-   the values before and after the stock handler lets us diagnose the v84
-   return-to-loading-screen symptom without changing menu behavior. */
-static void log_slide_back_state(const char *phase, void *process) {
-    if (!process) return;
-    const auto *bytes = static_cast<const uint8_t *>(process);
-    int32_t cascade_depth = -1, sub_depth = -1;
-    int32_t stack_index = -1, stack_base = -1;
-    uint32_t slide_flag = 0, overlay_flag = 0, nav_state = 0;
-    memcpy(&cascade_depth, bytes + 0x32F0, sizeof(cascade_depth));
-    memcpy(&sub_depth, bytes + 0x32F4, sizeof(sub_depth));
-    memcpy(&stack_index, bytes + 0x3344, sizeof(stack_index));
-    memcpy(&stack_base, bytes + 0x3348, sizeof(stack_base));
-    memcpy(&slide_flag, bytes + 0x1FC, sizeof(slide_flag));
-    memcpy(&overlay_flag, bytes + 0x200, sizeof(overlay_flag));
-    memcpy(&nav_state, bytes + 0x1F8, sizeof(nav_state));
-
-    uintptr_t stack_entry = 0, current_menu = 0, cascade_menu = 0;
-    if (stack_index >= 0 && stack_index < 256) {
-        memcpy(&stack_entry, bytes + 0x178 +
-               static_cast<size_t>(stack_index) * sizeof(uintptr_t),
-               sizeof(stack_entry));
-        if (stack_entry)
-            memcpy(&current_menu, reinterpret_cast<const void *>(stack_entry + 0x08),
-                   sizeof(current_menu));
-    }
-    if (cascade_depth > 0 && cascade_depth < 256) {
-        memcpy(&cascade_menu, bytes + 0x2300 +
-               static_cast<size_t>(cascade_depth - 1) * 0x10U,
-               sizeof(cascade_menu));
-    }
-
-    uint32_t menu_crc = 0, menu_type = 0, menu_rows = 0;
-    if (current_menu) {
-        const auto *menu = reinterpret_cast<const uint8_t *>(current_menu);
-        memcpy(&menu_crc, menu + 0x0C, sizeof(menu_crc));
-        memcpy(&menu_type, menu + 0x40, sizeof(menu_type));
-        memcpy(&menu_rows, menu + 0xB4, sizeof(menu_rows));
-    }
-    LOGI("NAV_BACK_%s proc=%p depth=%d subdepth=%d stack=%d base=%d flags=%u/%u nav=%u entry=%p menu=%p crc=%08x type=%u rows=%u cascade_menu=%p",
-         phase, process, cascade_depth, sub_depth, stack_index, stack_base,
-         slide_flag, overlay_flag, nav_state,
-         reinterpret_cast<void *>(stack_entry),
-         reinterpret_cast<void *>(current_menu), menu_crc, menu_type, menu_rows,
-         reinterpret_cast<void *>(cascade_menu));
-}
-
-__attribute__((noinline))
-static void slide_back_proxy(void *process) {
-    log_slide_back_state("BEFORE", process);
-    const SlideBackFn original = g_original_slide_back;
-    if (original) original(process);
-    log_slide_back_state("AFTER", process);
-}
+/* v93 leaves the native Back handler untouched; the previous diagnostic hook
+   dereferenced PROCESS_INSTANCE after it could have been popped or freed. */
 
 static constexpr float kHornAngBot = 1.1135f;
 static constexpr float kHornAngTop = -0.9931f;
@@ -3002,7 +2948,6 @@ static jint initialize_agent(void) {
         g_get_location_address = resolve(g_game, kGetLocationSymbol);
         g_distance_address = resolve(g_game, kDistanceSymbol);
         g_grade_address = resolve(g_game, kGradeSymbol);
-        g_slide_back_address = resolve(g_game, kSlideBackSymbol);
         g_get_head = reinterpret_cast<HeadFn>(g_head_address);
         g_project = reinterpret_cast<ProjectFn>(g_project_address);
         g_get_location = reinterpret_cast<GetLocationFn>(g_get_location_address);
@@ -3031,14 +2976,6 @@ static jint initialize_agent(void) {
                 (void *)&release_event_proxy, &original_release);
             g_original_release_event = reinterpret_cast<ReleaseFn>(original_release);
         } else g_release_event_code = -1004;
-        if (g_slide_back_address) {
-            void *original_back = nullptr;
-            g_slide_back_hook_code = DobbyHook(g_slide_back_address,
-                (void *)&slide_back_proxy, &original_back);
-            g_original_slide_back = reinterpret_cast<SlideBackFn>(original_back);
-        } else {
-            g_slide_back_hook_code = -1007;
-        }
         if (g_balanced_dice_address && g_get_location && g_get_distance && g_translate_grade) {
             void *original_balanced = nullptr;
             g_probability_hook_code = DobbyHook(g_balanced_dice_address,
