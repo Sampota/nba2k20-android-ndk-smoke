@@ -412,8 +412,10 @@ static void crownDraw(int W, int H) {
     // placement: relative to the meter center, like the banner (offsets are in meter heights)
     float hPx = kHeightFrac * H;
     float s   = kCrownWidthFrac * H / 210.0f;                // pixels per design unit
-    float cx  = kCenterX * W + kCrownDX * hPx;
-    float cy  = (1.0f - kCenterY) * H - kCrownDY * hPx;      // GL y goes up
+    float meterX = kCenterX * W, meterY = (1.0f - kCenterY) * H;
+    (void)Overlay_GetMeterAnchor(&meterX, &meterY);
+    float cx  = meterX + kCrownDX * hPx;
+    float cy  = meterY - kCrownDY * hPx;      // GL y goes up
     float mx  = 165.0f * s, myT = 145.0f * s, myB = 120.0f * s;   // keep the drawing area on screen
     if (cx < mx) cx = mx;                    if (cx > W - mx) cx = W - mx;
     if (cy > H - myT) cy = H - myT;          if (cy < myB) cy = myB;
