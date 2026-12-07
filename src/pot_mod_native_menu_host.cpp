@@ -73,6 +73,55 @@ static const char16_t g_shotmeter_localize_text[] = u"SHOTMETER";
 static std::atomic<uint32_t> g_localization_install_state{0};
 // Drawing the menu must be read-only and must never trigger a dlopen/API retry.
 static std::atomic<uint32_t> g_shotmeter_enabled_cache{0};
+static std::atomic<uint32_t> g_shotmeter_on_requested{0};
+static std::atomic<uint32_t> g_plugin_ready_worker_started{0};
+
+static void *pot_mod_plugin_ready_worker(void *) {
+    const struct timespec pause{0, 100000000L};
+    for (uint32_t attempt = 1; attempt <= 1200U; ++attempt) {
+        const int32_t status = PotMod_Shotmeter_Initialize();
+        if (status == SHOTMETER_PLUGIN_OK) {
+            if (g_shotmeter_on_requested.exchange(0U, std::memory_order_acq_rel) != 0U) {
+                const int32_t enable_status = PotMod_Shotmeter_SetEnabled(1U);
+                if (enable_status == SHOTMETER_PLUGIN_OK) {
+                    g_shotmeter_enabled_cache.store(1U, std::memory_order_release);
+                    POT_LOGI("Deferred SHOTMETER ON request completed after plugin bootstrap");
+                } else {
+                    POT_LOGE("Deferred SHOTMETER ON request failed after bootstrap: %d",
+                             enable_status);
+                }
+            }
+            uint32_t enabled = 0;
+            if (PotMod_Shotmeter_GetEnabled(&enabled) == SHOTMETER_PLUGIN_OK)
+                g_shotmeter_enabled_cache.store(enabled != 0U ? 1U : 0U,
+                                                std::memory_order_release);
+            POT_LOGI("Shotmeter plugin ready after %u checks; enabled=%u", attempt,
+                     g_shotmeter_enabled_cache.load(std::memory_order_acquire));
+            return nullptr;
+        }
+        if (attempt == 1U || (attempt % 100U) == 0U)
+            POT_LOGI("Shotmeter plugin is not ready yet; retry=%u status=%d", attempt, status);
+        nanosleep(&pause, nullptr);
+    }
+    g_shotmeter_on_requested.store(0U, std::memory_order_release);
+    POT_LOGE("Shotmeter plugin did not become ready within 120 seconds");
+    return nullptr;
+}
+
+static void start_plugin_ready_worker(void) {
+    uint32_t expected = 0U;
+    if (!g_plugin_ready_worker_started.compare_exchange_strong(
+            expected, 1U, std::memory_order_acq_rel))
+        return;
+    pthread_t worker{};
+    const int status = pthread_create(&worker, nullptr, &pot_mod_plugin_ready_worker, nullptr);
+    if (status == 0) {
+        (void)pthread_detach(worker);
+    } else {
+        g_plugin_ready_worker_started.store(0U, std::memory_order_release);
+        POT_LOGE("Cannot start shotmeter readiness worker: pthread_create=%d", status);
+    }
+}
 
 static bool install_native_dynamic_localization(void) {
     uint32_t expected = 0;
@@ -188,11 +237,17 @@ static bool pot_mod_toggle_increment(void) {
     if (status == SHOTMETER_PLUGIN_OK)
         g_shotmeter_enabled_cache.store(1U, std::memory_order_release);
     POT_LOGI("SHOTMETER ON request status=%d", status);
+    if (status == SHOTMETER_PLUGIN_NOT_READY) {
+        g_shotmeter_on_requested.store(1U, std::memory_order_release);
+        POT_LOGI("SHOTMETER ON queued until plugin bootstrap completes");
+        return true;
+    }
     return status == SHOTMETER_PLUGIN_OK;
 }
 
 static bool pot_mod_toggle_decrement(void) {
     if (!pot_mod_toggle_get_enabled()) return true;
+    g_shotmeter_on_requested.store(0U, std::memory_order_release);
     const int32_t status = PotMod_Shotmeter_SetEnabled(0U);
     if (status == SHOTMETER_PLUGIN_OK)
         g_shotmeter_enabled_cache.store(0U, std::memory_order_release);
@@ -412,11 +467,6 @@ void PotMod_MainLibraryStartup(void) {
     POT_LOGI("POT MOD startup reached; waiting for native localization before menu installation");
     start_native_dynamic_localization_worker();
     const int32_t plugin_status = PotMod_Shotmeter_Initialize();
-    if (plugin_status == SHOTMETER_PLUGIN_OK) {
-        uint32_t enabled = 0;
-        if (PotMod_Shotmeter_GetEnabled(&enabled) == SHOTMETER_PLUGIN_OK)
-            g_shotmeter_enabled_cache.store(enabled != 0U ? 1U : 0U,
-                                            std::memory_order_release);
-    }
     POT_LOGI("Shotmeter plugin initialization request status=%d", plugin_status);
+    start_plugin_ready_worker();
 }
