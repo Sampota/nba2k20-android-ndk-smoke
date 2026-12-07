@@ -372,6 +372,7 @@ static void swordDraw(int W, int H) {
     // ---- placement: the 180 x 520 design box is centered on the meter center ----
     float hPx = kHeightFrac * H, s = hPx / kMeterBoxH;
     float cx  = kCenterX * W, cy = (1.0f - kCenterY) * H;
+    (void)Overlay_GetMeterAnchor(&cx, &cy);
     float ox  = cx - 0.5f * kMeterBoxW * s;                  // GL pixel of design point (0, 520)
     float oy  = cy - 0.5f * kMeterBoxH * s;
 
