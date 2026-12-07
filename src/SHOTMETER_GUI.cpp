@@ -3,31 +3,30 @@
  *  shotmeter_gui.cpp : SHOTMETER GUI overlay
  * =====================================================================================
  *
- *  Renders the full SHOTMETER panel (title bar, tabs, 3 squares per tab, status bar)
- *  as a GL overlay and handles taps via an AInputQueue_getEvent hook.
+ *  Renders the supplied SHOTMETER panel through the plugin's existing EGL
+ *  render hook and handles taps through its existing native touch hook.
+ *  This file deliberately installs no independent EGL or Android input hooks.
  *
- *  Ports shotmeter.html:
- *    - Tab 0 (METER DESIGN): 3 squares, slot 1 = horn meter animation
+ *  METER DESIGN choices: CLASSIC and SWORD (third slot reserved).
+ *  GREEN FX choices: FLAME / GLOW, CROWN, BOTH.
  *    - Tab 1 (GREEN SFX):    3 selectable rows
  *    - Tab 2 (GREEN FX):     3 squares, slot 1 = green flame animation + "Green Flame" label
  *
  *  Tapping slot 1 in tab 0 or tab 2 always restarts the animation.
  *
- *  Build (NDK + CMake):
- *    add_library(shotmeter SHARED shotmeter_gui.cpp)
- *    target_link_libraries(shotmeter dobby EGL GLESv3 android log)
+ *  Build as part of libshotmeter.so; the plugin owns all hooks and visibility.
  * =====================================================================================
  */
 
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
-#include <android/input.h>
 #include <math.h>
 #include <string.h>
 #include <stdint.h>
 #include <time.h>
+#include <pthread.h>
 #include <vector>
-#include "dobby.h"
+#include "shotmeter_plugin_api.h"
 
 // =====================================================================================
 //  CONFIG
@@ -398,9 +397,11 @@ static struct {
     int tab = 0;                    // 0, 1, 2
     int square[3] = {-1, -1, -1};   // selected slot per tab
     int sfx = -1;                   // 0=Impact, 1=Riser, 2=Laser
-    bool visible = true;
+    bool visible = false;
     int hoverClose = 0;
 } UI;
+
+static pthread_mutex_t g_shotgui_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 // Horn animation (simplified port)
 static struct {
@@ -415,12 +416,7 @@ static struct {
     float age = 0, burst = 0, clock = 0;
 } MF;
 
-// Touch tracking
-static struct {
-    bool down = false;
-    float x = 0, y = 0;
-    double t = 0;
-} TD;
+// Touch events are forwarded by the plugin's existing native input hook.
 
 static double nowSec() {
     timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -697,7 +693,8 @@ static void drawRoundRect(float dx, float dy, float dw, float dh,
     // Center in screen pixels
     float cx, cy;
     designToPx(dx + dw * 0.5f, dy + dh * 0.5f, cx, cy);
-    // Convert to GL (y up)    float cxGL = cx;
+    // Convert to GL (y up)
+    float cxGL = cx;
     float cyGL = G.H - cy;
     float hw = dw * G.scale * 0.5f;
     float hh = dh * G.scale * 0.5f;
@@ -767,10 +764,12 @@ static void addText(float dx, float dy, float charScale, Color c, const char* st
         // Since GL y is up and text top is at GL y0 (larger), the drawn top is at GL y0
         // and drawn bottom at y1. v=0 (font top) should map to drawn top (y0).
         v0 = 0.0f; v1 = 1.0f;
-        // 4 corners: top-left, top-right, bottom-left, bottom-right
+        // Two independent triangles per glyph; avoids strip-joining adjacent characters.
         G.textVerts.push_back({x0, y0, u0, v0, c.r, c.g, c.b, c.a});
         G.textVerts.push_back({x1, y0, u1, v0, c.r, c.g, c.b, c.a});
         G.textVerts.push_back({x0, y1, u0, v1, c.r, c.g, c.b, c.a});
+        G.textVerts.push_back({x0, y1, u0, v1, c.r, c.g, c.b, c.a});
+        G.textVerts.push_back({x1, y0, u1, v0, c.r, c.g, c.b, c.a});
         G.textVerts.push_back({x1, y1, u1, v1, c.r, c.g, c.b, c.a});
     }
 }
@@ -818,7 +817,7 @@ static void flushText() {
         glEnableVertexAttribArray(2);
         glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(TextVertex), (void*)16);
     }
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, (GLsizei)G.textVerts.size());
+    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)G.textVerts.size());
     G.textVerts.clear();
 }
 
@@ -1004,8 +1003,9 @@ static void drawGUI() {
 
     // Square numbers and tags
     if (showSquares) {
-        const char* tags[3] = {"SHOT", "SHOT", "SHOT"};
-        const char* fxTags[3] = {"FX", "FX", "FX"};
+        const char* tags[3] = {"CLASSIC", "SWORD", "SOON"};
+        const bool swordDesign = (UI.square[0] == 1);
+        const char* fxTags[3] = {swordDesign ? "GLOW" : "FLAME", "CROWN", "BOTH"};
         const char* nums[3] = {"01", "02", "03"};
         for (int i = 1; i < 3; i++) {   // slot 0 has no number/label
             float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
@@ -1018,17 +1018,19 @@ static void drawGUI() {
         }
 
         // "GREEN FLAME" label on tab 2 slot 0
-        if (UI.tab == 2) {
+        if (UI.tab == 0 || UI.tab == 2) {
             float sx0 = SQ_PAD_X;
             float sy0 = TITLE_H + TABS_H + SQ_PAD_Y;
+            const char *firstTag = UI.tab == 0 ? "CLASSIC" :
+                (UI.square[0] == 1 ? "GLOW" : "GREEN FLAME");
             addTextCenteredXY(sx0 + SQ_SIZE * 0.5f, sy0 + SQ_SIZE - 12.0f,
-                              1.5f, C_GREEN, "GREEN FLAME");
+                              1.5f, C_GREEN, firstTag);
         }
     }
 
     // SFX options (tab 1)
     if (UI.tab == 1) {
-        const char* sfxLabels[3] = {"IMPACT", "RISER", "LASER"};
+        const char* sfxLabels[3] = {"GREEN GIANT", "COMING SOON", "COMING SOON"};
         float optW = PANEL_W - 2 * 14.0f;
         float optH = 30.0f;
         float optGap = 6.0f;
@@ -1053,7 +1055,7 @@ static void drawGUI() {
     // Status bar text
     const char* statusTexts[3] = {"METER DESIGN", "GREEN SFX", "GREEN FX"};
     const char* st = statusTexts[UI.tab];
-    if (UI.tab == 1 && UI.sfx < 0) st = "NO SOUND SELECTED";
+    if (UI.tab == 1) st = "AUDIO OPTIONS";
     addTextCenteredY(10.0f, PANEL_H - STATUS_H * 0.5f, 1.5f, C_TEXT_DIM, st);
     // Version right-aligned
     float versionX = PANEL_W - 10.0f - (4 * FONT_CELL - 1) * 1.5f;
@@ -1066,11 +1068,21 @@ static void drawGUI() {
 //  TOUCH / API
 // =====================================================================================
 
+static void shotgui_sync_selections_locked() {
+    const int32_t design = shotmeter_plugin_get_selection(SHOTMETER_PLUGIN_CATEGORY_DESIGN);
+    const int32_t audio = shotmeter_plugin_get_selection(SHOTMETER_PLUGIN_CATEGORY_AUDIO);
+    const int32_t green = shotmeter_plugin_get_selection(SHOTMETER_PLUGIN_CATEGORY_GREEN_ANIMATION);
+    UI.square[0] = (design >= 0 && design <= 2) ? design : 0;
+    UI.square[1] = -1;
+    UI.square[2] = (green >= 0 && green <= 2) ? green : 0;
+    UI.sfx = (audio >= 0 && audio <= 2) ? audio : 0;
+}
+
 static bool hitDesign(float dx, float dy, float rx, float ry, float rw, float rh) {
     return dx >= rx && dx <= rx + rw && dy >= ry && dy <= ry + rh;
 }
 
-extern "C" void ShotGUI_OnTap(float screenX, float screenY) {
+static void shotgui_on_tap_locked(float screenX, float screenY) {
     if (!UI.visible) return;
     if (G.scale <= 0) return;
     float dx = (screenX - G.panelPx) / G.scale;
@@ -1095,24 +1107,27 @@ extern "C" void ShotGUI_OnTap(float screenX, float screenY) {
         }
     }
 
-    // Squares
+    // Design and green-effect choices are persisted by the plugin API.
     if (UI.tab == 0 || UI.tab == 2) {
         float sy = TITLE_H + TABS_H + SQ_PAD_Y;
         for (int i = 0; i < 3; i++) {
             float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
-            if (hitDesign(dx, dy, sx, sy, SQ_SIZE, SQ_SIZE)) {
-                UI.square[UI.tab] = i;
-                if (i == 0) {
-                    if (UI.tab == 0) {
-                        // Restart horn
-                        MH.phase = 1; MH.fill = 0; MH.flash = 0;
-                    } else if (UI.tab == 2) {
-                        // Restart flame
-                        MF.phase = 1; MF.age = 0; MF.burst = 1.0f; MF.clock = 0;
-                    }
-                }
-                return;
+            if (!hitDesign(dx, dy, sx, sy, SQ_SIZE, SQ_SIZE)) continue;
+            if (UI.tab == 0) {
+                if (i > 1) return; // third card is reserved until another meter exists
+                if (shotmeter_plugin_set_selection(SHOTMETER_PLUGIN_CATEGORY_DESIGN,
+                                                   static_cast<uint32_t>(i)) != SHOTMETER_PLUGIN_OK)
+                    return;
+                UI.square[0] = i;
+                if (i == 0) { MH.phase = 1; MH.fill = 0; MH.flash = 0; }
+            } else {
+                if (shotmeter_plugin_set_selection(SHOTMETER_PLUGIN_CATEGORY_GREEN_ANIMATION,
+                                                   static_cast<uint32_t>(i)) != SHOTMETER_PLUGIN_OK)
+                    return;
+                UI.square[2] = i;
+                if (i == 0) { MF.phase = 1; MF.age = 0; MF.burst = 1.0f; MF.clock = 0; }
             }
+            return;
         }
     }
 
@@ -1124,130 +1139,139 @@ extern "C" void ShotGUI_OnTap(float screenX, float screenY) {
         for (int i = 0; i < 3; i++) {
             float oy_i = oy + i * (optH + optGap);
             if (hitDesign(dx, dy, 14.0f, oy_i, optW, optH)) {
-                UI.sfx = (UI.sfx == i) ? -1 : i;
+                if (i == 0 &&
+                    shotmeter_plugin_set_selection(SHOTMETER_PLUGIN_CATEGORY_AUDIO, 0U) == SHOTMETER_PLUGIN_OK)
+                    UI.sfx = 0;
                 return;
             }
         }
     }
 }
 
-extern "C" void ShotGUI_SetVisible(bool v) { UI.visible = v; }
-extern "C" void ShotGUI_SelectTab(int i)    { if (i >= 0 && i < 3) UI.tab = i; }
-extern "C" void ShotGUI_PlayHorn()          { UI.tab = 0; UI.square[0] = 0; MH.phase = 1; MH.fill = 0; MH.flash = 0; }
-extern "C" void ShotGUI_PlayFlame()         { UI.tab = 2; UI.square[2] = 0; MF.phase = 1; MF.age = 0; MF.burst = 1.0f; MF.clock = 0; }
-
-// =====================================================================================
-//  SWAP HOOK
-// =====================================================================================
-
-static EGLBoolean (*orig_swap)(EGLDisplay, EGLSurface) = nullptr;
-
-static EGLBoolean hook_swap(EGLDisplay dpy, EGLSurface surf) {
-    if (UI.visible) {
-        EGLContext ctx = eglGetCurrentContext();
-        if (ctx != EGL_NO_CONTEXT && surf == eglGetCurrentSurface(EGL_DRAW)) {
-            if (ctx != G.ctx) {
-                G.ctx = ctx;
-                G.ok = initGL();
-            }
-            if (G.ok) {
-                // Query surface size
-                static int cw = 0, ch = 0, tick = 0;
-                if (cw == 0 || (++tick % 120) == 0) {
-                    EGLint w = 0, h = 0;
-                    eglQuerySurface(dpy, surf, EGL_WIDTH, &w);
-                    eglQuerySurface(dpy, surf, EGL_HEIGHT, &h);
-                    cw = w; ch = h;
-                }
-                if (cw > 0 && ch > 0) {
-                    G.W = cw; G.H = ch;
-
-                    // Save game GL state
-                    GLint prog, vp[4], abuf, vao = 0, bsrc, bdst, bsrcA, bdstA, beq;
-                    glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
-                    glGetIntegerv(GL_VIEWPORT, vp);
-                    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &abuf);
-                    glGetIntegerv(GL_BLEND_SRC_RGB, &bsrc);
-                    glGetIntegerv(GL_BLEND_DST_RGB, &bdst);
-                    glGetIntegerv(GL_BLEND_SRC_ALPHA, &bsrcA);
-                    glGetIntegerv(GL_BLEND_DST_ALPHA, &bdstA);
-                    glGetIntegerv(GL_BLEND_EQUATION_RGB, &beq);
-                    GLboolean blend = glIsEnabled(GL_BLEND), depth = glIsEnabled(GL_DEPTH_TEST),
-                              scis = glIsEnabled(GL_SCISSOR_TEST), cull = glIsEnabled(GL_CULL_FACE),
-                              sten = glIsEnabled(GL_STENCIL_TEST);
-                    if (G.es3) glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
-
-                    // Step animations
-                    double now = nowSec();
-                    float dt = G.lastFrameTime ? (float)(now - G.lastFrameTime) : 0.016f;
-                    G.lastFrameTime = now;
-                    if (dt > 0.05f) dt = 0.05f;
-                    stepHorn(dt);
-                    stepFlame(dt);
-
-                    // Draw
-                    drawGUI();
-
-                    // Restore
-                    if (G.es3) glBindVertexArray(vao);
-                    glBindBuffer(GL_ARRAY_BUFFER, abuf);
-                    glUseProgram(prog);
-                    glViewport(vp[0], vp[1], vp[2], vp[3]);
-                    glBlendEquation(beq);
-                    glBlendFuncSeparate(bsrc, bdst, bsrcA, bdstA);
-                    if (!blend) glDisable(GL_BLEND);
-                    if (depth) glEnable(GL_DEPTH_TEST);
-                    if (scis) glEnable(GL_SCISSOR_TEST);
-                    if (cull) glEnable(GL_CULL_FACE);
-                    if (sten) glEnable(GL_STENCIL_TEST);
-                }
-            }
-        }
-    }
-    return orig_swap(dpy, surf);
+extern "C" void ShotGUI_OnTap(float screenX, float screenY) {
+    pthread_mutex_lock(&g_shotgui_mutex);
+    shotgui_on_tap_locked(screenX, screenY);
+    pthread_mutex_unlock(&g_shotgui_mutex);
 }
 
-// =====================================================================================
-//  INPUT HOOK
-// =====================================================================================
-
-static int32_t (*orig_getEvent)(AInputQueue*, AInputEvent**) = nullptr;
-
-static int32_t hook_getEvent(AInputQueue* queue, AInputEvent** outEvent) {
-    int32_t ret = orig_getEvent(queue, outEvent);
-    if (ret >= 0 && *outEvent && G.scale > 0) {
-        if (AInputEvent_getType(*outEvent) == AINPUT_EVENT_TYPE_MOTION) {
-            int32_t action = AMotionEvent_getAction(*outEvent);
-            int32_t masked = action & AMOTION_EVENT_ACTION_MASK;
-            float x = AMotionEvent_getX(*outEvent, 0);
-            float y = AMotionEvent_getY(*outEvent, 0);
-
-            if (masked == AMOTION_EVENT_ACTION_DOWN) {
-                TD.down = true; TD.x = x; TD.y = y; TD.t = nowSec();
-            } else if (masked == AMOTION_EVENT_ACTION_UP && TD.down) {
-                double dt = nowSec() - TD.t;
-                float dx = x - TD.x, dy = y - TD.y;
-                if (dt < 0.4 && dx * dx + dy * dy < 30 * 30) {
-                    ShotGUI_OnTap(x, y);
-                }
-                TD.down = false;
-            }
-        }
-    }
-    return ret;
+extern "C" void ShotGUI_SetVisible(bool v) {
+    pthread_mutex_lock(&g_shotgui_mutex);
+    if (v) shotgui_sync_selections_locked();
+    UI.visible = v;
+    pthread_mutex_unlock(&g_shotgui_mutex);
+}
+extern "C" void ShotGUI_SelectTab(int i) {
+    if (i < 0 || i >= 3) return;
+    pthread_mutex_lock(&g_shotgui_mutex);
+    UI.tab = i;
+    pthread_mutex_unlock(&g_shotgui_mutex);
+}
+extern "C" void ShotGUI_PlayHorn() {
+    pthread_mutex_lock(&g_shotgui_mutex);
+    UI.tab = 0; UI.square[0] = 0; MH.phase = 1; MH.fill = 0; MH.flash = 0;
+    pthread_mutex_unlock(&g_shotgui_mutex);
+}
+extern "C" void ShotGUI_PlayFlame() {
+    pthread_mutex_lock(&g_shotgui_mutex);
+    UI.tab = 2; UI.square[2] = 0; MF.phase = 1; MF.age = 0; MF.burst = 1.0f; MF.clock = 0;
+    pthread_mutex_unlock(&g_shotgui_mutex);
+}
+extern "C" bool ShotGUI_IsVisible() {
+    pthread_mutex_lock(&g_shotgui_mutex);
+    const bool visible = UI.visible;
+    pthread_mutex_unlock(&g_shotgui_mutex);
+    return visible;
 }
 
-// =====================================================================================
-//  LIBRARY ENTRY
-// =====================================================================================
-
-__attribute__((constructor)) static void shotgui_init() {
-    void* swapSym = DobbySymbolResolver("libEGL.so", "eglSwapBuffers");
-    if (!swapSym) swapSym = (void*)eglSwapBuffers;
-    DobbyHook(swapSym, (dobby_dummy_func_t)hook_swap, (dobby_dummy_func_t*)&orig_swap);
-
-    void* inputSym = DobbySymbolResolver("libandroid.so", "AInputQueue_getEvent");
-    if (inputSym) {
-        DobbyHook(inputSym, (dobby_dummy_func_t)hook_getEvent, (dobby_dummy_func_t*)&orig_getEvent);
+// Render the supplied GUI through the shotmeter plugin's already-installed
+// eglSwapBuffers hook. No second EGL hook or constructor is installed.
+extern "C" void ShotGUI_Render(EGLDisplay dpy, EGLSurface surf) {
+    pthread_mutex_lock(&g_shotgui_mutex);
+    if (!UI.visible || eglGetCurrentContext() == EGL_NO_CONTEXT ||
+        surf == EGL_NO_SURFACE || surf != eglGetCurrentSurface(EGL_DRAW)) {
+        pthread_mutex_unlock(&g_shotgui_mutex);
+        return;
     }
+
+    EGLint cw = 0, ch = 0;
+    if (eglQuerySurface(dpy, surf, EGL_WIDTH, &cw) != EGL_TRUE ||
+        eglQuerySurface(dpy, surf, EGL_HEIGHT, &ch) != EGL_TRUE ||
+        cw <= 0 || ch <= 0) {
+        pthread_mutex_unlock(&g_shotgui_mutex);
+        return;
+    }
+
+    // Save the game GL state before first-time GUI resource creation as well
+    // as before drawing. Restore each state we modify, including texture unit 0.
+    GLint oldProgram = 0, oldViewport[4] = {0,0,0,0}, oldArrayBuffer = 0;
+    GLint oldVao = 0, oldActiveTexture = GL_TEXTURE0, oldTexture0 = 0;
+    GLint oldSrcRgb = GL_ONE, oldDstRgb = GL_ZERO, oldSrcA = GL_ONE, oldDstA = GL_ZERO;
+    GLint oldEqRgb = GL_FUNC_ADD, oldEqA = GL_FUNC_ADD, oldUnpack = 4;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
+    glGetIntegerv(GL_VIEWPORT, oldViewport);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &oldArrayBuffer);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &oldActiveTexture);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &oldTexture0);
+    glActiveTexture((GLenum)oldActiveTexture);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &oldSrcRgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &oldDstRgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &oldSrcA);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &oldDstA);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &oldEqRgb);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &oldEqA);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &oldUnpack);
+
+    const bool es3Now = []() {
+        const char *version = (const char *)glGetString(GL_VERSION);
+        return version && strstr(version, "OpenGL ES 3") != nullptr;
+    }();
+    if (es3Now) glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &oldVao);
+
+    const GLboolean wasBlend = glIsEnabled(GL_BLEND);
+    const GLboolean wasDepth = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean wasScissor = glIsEnabled(GL_SCISSOR_TEST);
+    const GLboolean wasCull = glIsEnabled(GL_CULL_FACE);
+    const GLboolean wasStencil = glIsEnabled(GL_STENCIL_TEST);
+
+    EGLContext ctx = eglGetCurrentContext();
+    if (ctx != G.ctx) {
+        G.ctx = ctx;
+        G.ok = initGL();
+    } else if (!G.ok) {
+        static unsigned retryFrames = 0;
+        if ((++retryFrames % 60U) == 0U) G.ok = initGL();
+    }
+
+    if (G.ok) {
+        G.W = cw;
+        G.H = ch;
+        const double now = nowSec();
+        float dt = G.lastFrameTime ? (float)(now - G.lastFrameTime) : 0.016f;
+        G.lastFrameTime = now;
+        if (dt < 0.0f) dt = 0.0f;
+        if (dt > 0.05f) dt = 0.05f;
+        stepHorn(dt);
+        stepFlame(dt);
+        drawGUI();
+    }
+
+    if (es3Now) glBindVertexArray((GLuint)oldVao);
+    glBindBuffer(GL_ARRAY_BUFFER, (GLuint)oldArrayBuffer);
+    glUseProgram((GLuint)oldProgram);
+    glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
+    glBlendEquationSeparate((GLenum)oldEqRgb, (GLenum)oldEqA);
+    glBlendFuncSeparate((GLenum)oldSrcRgb, (GLenum)oldDstRgb,
+                        (GLenum)oldSrcA, (GLenum)oldDstA);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, oldUnpack);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)oldTexture0);
+    glActiveTexture((GLenum)oldActiveTexture);
+    if (wasBlend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+    if (wasDepth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    if (wasScissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    if (wasCull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+    if (wasStencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
+    pthread_mutex_unlock(&g_shotgui_mutex);
 }
+
