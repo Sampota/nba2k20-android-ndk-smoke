@@ -34,6 +34,10 @@ extern "C" void ShotGUI_Render(EGLDisplay display, EGLSurface surface);
 extern "C" void ShotGUI_OnTap(float screen_x, float screen_y);
 extern "C" void ShotGUI_SetVisible(bool visible);
 extern "C" bool ShotGUI_IsVisible(void);
+extern "C" bool ShotGUI_ContainsPoint(float screen_x, float screen_y,
+                                       int32_t surface_width, int32_t surface_height);
+extern "C" int32_t ShotGUI_GetRenderStatus(void);
+extern "C" uint32_t ShotGUI_GetRenderCount(void);
 extern "C" void SwordMeter_Set(float fill01);
 extern "C" void SwordMeter_SetVisible(bool visible);
 extern "C" void SwordMeter_SetPerfectEffectEnabled(bool enabled);
@@ -41,11 +45,18 @@ extern "C" void CrownAnimation_SetEnabled(bool enabled);
 
 
 // v67 CI output-path verification was corrected in the companion workflow.
+#if defined(SHOTMETER_BUILD_V92)
+#define LOG_TAG "ShotmeterDobbyV92"
+#define SHOTMETER_BUILD_LABEL "v92"
+#define DIAG_NAME "shotmeter.dobby-v92-touch-gui-fix"
+#else
 #define LOG_TAG "ShotmeterDobbyV91"
+#define SHOTMETER_BUILD_LABEL "v91"
+#define DIAG_NAME "shotmeter.dobby-v91-selectable-design"
+#endif
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 #define FILES_DIR "/data/user/0/com.t2ksports.nba2k20and/files"
-#define DIAG_NAME "shotmeter.dobby-v91-selectable-design"
 
 static constexpr uintptr_t kManagerOffset = 0x3c700e0ULL;
 static constexpr uintptr_t kSavedViewOffset = 0x90ULL;
@@ -103,6 +114,10 @@ static std::atomic<uint32_t> g_ui_tap_sequence{0};
 static std::atomic<uint32_t> g_ui_tap_consumed{0};
 static std::atomic<uint32_t> g_ui_tap_x_bits{0}, g_ui_tap_y_bits{0};
 static std::atomic<uint32_t> g_ui_touch_x_bits{0}, g_ui_touch_y_bits{0};
+static std::atomic<uint32_t> g_gui_swap_frames{0};
+static std::atomic<uint32_t> g_gui_touches_consumed{0};
+static std::atomic<uint32_t> g_game_touches_forwarded{0};
+static std::atomic<uint32_t> g_touch_forward_failures{0};
 static void *g_balanced_dice_address = nullptr;
 static void *g_get_location_address = nullptr;
 static void *g_distance_address = nullptr;
@@ -2109,20 +2124,38 @@ __attribute__((noinline))
 static void draw_customization_ui(EGLDisplay display, EGLSurface surface);
 
 static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
-    if (g_customization_open.load(std::memory_order_acquire) != 0) {
-        // Keep normalized native touch coordinates convertible to GUI pixels
-        // even before the player has taken a shot (draw_overlay is then idle).
+    const bool customization_open =
+        g_customization_open.load(std::memory_order_acquire) != 0 &&
+        ShotGUI_IsVisible();
+
+    // Keep the gameplay meter alive while the customization panel is open.
+    // The GUI renderer saves/restores the GL state it changes, so it can be
+    // drawn last without replacing the game's normal frame or shotmeter draw.
+    draw_overlay(display, surface);
+
+    if (customization_open) {
         EGLint width = 0, height = 0;
-        if (surface != EGL_NO_SURFACE &&
+        if (display != EGL_NO_DISPLAY && surface != EGL_NO_SURFACE &&
             eglQuerySurface(display, surface, EGL_WIDTH, &width) == EGL_TRUE &&
             eglQuerySurface(display, surface, EGL_HEIGHT, &height) == EGL_TRUE &&
             width > 0 && height > 0) {
             g_surface_w.store(width, std::memory_order_release);
             g_surface_h.store(height, std::memory_order_release);
         }
+
         ShotGUI_Render(display, surface);
-    } else {
-        draw_overlay(display, surface);
+        const uint32_t frame =
+            g_gui_swap_frames.fetch_add(1, std::memory_order_relaxed) + 1U;
+        if (frame == 1U || (frame % 300U) == 0U) {
+            LOGI("%s GUI status=%d rendered_frames=%u surface=%dx%d "
+                 "touch_consumed=%u game_forwarded=%u",
+                 SHOTMETER_BUILD_LABEL, ShotGUI_GetRenderStatus(),
+                 ShotGUI_GetRenderCount(),
+                 g_surface_w.load(std::memory_order_relaxed),
+                 g_surface_h.load(std::memory_order_relaxed),
+                 g_gui_touches_consumed.load(std::memory_order_relaxed),
+                 g_game_touches_forwarded.load(std::memory_order_relaxed));
+        }
     }
     return g_original_swap ? g_original_swap(display, surface) : EGL_FALSE;
 }
@@ -2134,56 +2167,105 @@ static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
  * normalized against the current game surface. A UI tap is therefore emitted
  * at ACTION_DOWN, not by waiting for a non-existent ACTION_UP event.
  */
+static void forward_touch_to_game(void *device, int32_t event_type,
+                                    int32_t pointer_id, float x, float y,
+                                    int32_t flags) {
+    const PushTouchEventFn original = g_original_push_touch_event;
+    if (original) {
+        original(device, event_type, pointer_id, x, y, flags);
+        g_game_touches_forwarded.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        g_touch_forward_failures.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
 static void touch_event_proxy(void *device, int32_t event_type, int32_t pointer_id,
                               float x, float y, int32_t flags) {
-    if (g_customization_open.load(std::memory_order_acquire) != 0) {
-        if (event_type < 0 || event_type > 3 ||
-            !std::isfinite(x) || !std::isfinite(y)) {
-            g_touch_event_invalid.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
-        g_touch_event_counts[event_type].fetch_add(1, std::memory_order_relaxed);
+    const bool gui_visible =
+        g_customization_open.load(std::memory_order_acquire) != 0 &&
+        ShotGUI_IsVisible();
 
-        if (event_type == 0) {
-            /* The game touch ingress supplies normalized surface coordinates.
-               The supplied GUI consumes pixel coordinates from the same
-               surface queried by the existing EGL render hook. */
-            const int32_t width = g_surface_w.load(std::memory_order_acquire);
-            const int32_t height = g_surface_h.load(std::memory_order_acquire);
-            if (width > 0 && height > 0) {
-                ShotGUI_OnTap(x * static_cast<float>(width),
-                              y * static_cast<float>(height));
-            }
-            store_float(g_ui_touch_x_bits, x);
-            store_float(g_ui_touch_y_bits, y);
-            store_float(g_ui_tap_x_bits, x);
-            store_float(g_ui_tap_y_bits, y);
-            g_ui_tap_sequence.fetch_add(1, std::memory_order_acq_rel);
-            g_ui_touch_pointer_id.store(pointer_id, std::memory_order_release);
-            g_ui_touch_down.store(1, std::memory_order_release);
-            if (!ShotGUI_IsVisible()) {
-                g_customization_open.store(0, std::memory_order_release);
-                g_ui_touch_down.store(0, std::memory_order_release);
-                g_ui_touch_pointer_id.store(-1, std::memory_order_release);
-            }
-        } else if (event_type == 1) {
-            /* Secondary pointers are tracked but do not activate UI items. */
-            store_float(g_ui_touch_x_bits, x);
-            store_float(g_ui_touch_y_bits, y);
-        } else if (event_type == 2) {
-            if (g_ui_touch_pointer_id.load(std::memory_order_acquire) == pointer_id) {
-                store_float(g_ui_touch_x_bits, x);
-                store_float(g_ui_touch_y_bits, y);
-            }
-        } else if (event_type == 3) {
+    // If the GUI was closed by its own X control, stop intercepting immediately.
+    if (!gui_visible) {
+        if (g_customization_open.load(std::memory_order_relaxed) != 0) {
+            g_customization_open.store(0, std::memory_order_release);
             g_ui_touch_down.store(0, std::memory_order_release);
             g_ui_touch_pointer_id.store(-1, std::memory_order_release);
+        }
+        if (event_type == 0) {
+            g_ui_touch_down.store(0, std::memory_order_release);
+            g_ui_touch_pointer_id.store(-1, std::memory_order_release);
+        }
+        forward_touch_to_game(device, event_type, pointer_id, x, y, flags);
+        return;
+    }
+
+    // Invalid input must be passed to the game's original handler, never eaten.
+    if (event_type < 0 || event_type > 3 ||
+        !std::isfinite(x) || !std::isfinite(y)) {
+        g_touch_event_invalid.fetch_add(1, std::memory_order_relaxed);
+        forward_touch_to_game(device, event_type, pointer_id, x, y, flags);
+        return;
+    }
+    g_touch_event_counts[event_type].fetch_add(1, std::memory_order_relaxed);
+
+    if (event_type == 0) {
+        // A new DOWN starts a new sequence. The GUI only captures it after a
+        // successful GUI render and only when it lands inside the actual panel.
+        g_ui_touch_down.store(0, std::memory_order_release);
+        g_ui_touch_pointer_id.store(-1, std::memory_order_release);
+        const int32_t width = g_surface_w.load(std::memory_order_acquire);
+        const int32_t height = g_surface_h.load(std::memory_order_acquire);
+        const float pixel_x = x * static_cast<float>(width);
+        const float pixel_y = y * static_cast<float>(height);
+        const bool inside_ready_panel = width > 0 && height > 0 &&
+            ShotGUI_ContainsPoint(pixel_x, pixel_y, width, height);
+
+        if (!inside_ready_panel) {
+            // Fail open: absent/unready GUI or an outside-panel tap goes to game.
+            forward_touch_to_game(device, event_type, pointer_id, x, y, flags);
+            return;
+        }
+
+        ShotGUI_OnTap(pixel_x, pixel_y);
+        store_float(g_ui_touch_x_bits, x);
+        store_float(g_ui_touch_y_bits, y);
+        store_float(g_ui_tap_x_bits, x);
+        store_float(g_ui_tap_y_bits, y);
+        g_ui_tap_sequence.fetch_add(1, std::memory_order_acq_rel);
+        g_gui_touches_consumed.fetch_add(1, std::memory_order_relaxed);
+
+        if (!ShotGUI_IsVisible()) {
+            // The close button was tapped. Do not disable the shotmeter itself.
+            g_customization_open.store(0, std::memory_order_release);
+            g_ui_touch_down.store(0, std::memory_order_release);
+            g_ui_touch_pointer_id.store(-1, std::memory_order_release);
+        } else {
+            g_ui_touch_pointer_id.store(pointer_id, std::memory_order_release);
+            g_ui_touch_down.store(1, std::memory_order_release);
         }
         return;
     }
 
-    const PushTouchEventFn original = g_original_push_touch_event;
-    if (original) original(device, event_type, pointer_id, x, y, flags);
+    // Once a touch starts on the visible panel, keep its gesture with the GUI.
+    // Every unrelated gesture remains on the game's original input path.
+    const int32_t captured_pointer =
+        g_ui_touch_pointer_id.load(std::memory_order_acquire);
+    if (captured_pointer >= 0 &&
+        (event_type == 1 || event_type == 2 || event_type == 3)) {
+        if (event_type == 2 && pointer_id == captured_pointer) {
+            store_float(g_ui_touch_x_bits, x);
+            store_float(g_ui_touch_y_bits, y);
+        }
+        if (event_type == 3) {
+            g_ui_touch_down.store(0, std::memory_order_release);
+            g_ui_touch_pointer_id.store(-1, std::memory_order_release);
+        }
+        g_gui_touches_consumed.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+
+    forward_touch_to_game(device, event_type, pointer_id, x, y, flags);
 }
 
 static bool take_customization_tap(float *x, float *y) {
@@ -2989,11 +3071,12 @@ static jint initialize_agent(void) {
             pthread_detach(sound_thread);
         else g_sound_init_code.store(-2002, std::memory_order_release);
     }
-    LOGI("v91 embedded Green Giant audio init=%s code=%d", sound_ready ? "ready" : "unavailable", g_sound_init_code.load());
+    LOGI("%s embedded Green Giant audio init=%s code=%d", SHOTMETER_BUILD_LABEL, sound_ready ? "ready" : "unavailable", g_sound_init_code.load());
     g_init_state.store(2, std::memory_order_release);
     
-LOGI("shotmeter.dobby-v91-selectable-design attached; probability_hook_code=%d enabled=%u",
-         g_probability_hook_code, g_probability_enabled.load());
+LOGI("%s attached; hook_status do_draw=%d swap=%d touch=%d release=%d probability=%d enabled=%u",
+         SHOTMETER_BUILD_LABEL, g_do_draw_code, g_swap_code, g_touch_event_hook_code,
+         g_release_event_code, g_probability_hook_code, g_probability_enabled.load());
     return JNI_OK;
 }
 extern "C" JNIEXPORT jint JNICALL
@@ -3003,7 +3086,7 @@ Agent_OnAttach(JavaVM *vm, char *, void *) {
 }
 
 extern "C" JNIEXPORT void JNICALL Agent_OnUnload(JavaVM *) {
-    LOGI("v91 selectable-design agent unloading");
+    LOGI("%s selectable-design agent unloading", SHOTMETER_BUILD_LABEL);
 }
 
 
@@ -3027,22 +3110,22 @@ static bool game_library_is_loaded_for_bootstrap(void) {
 }
 
 static void *auto_bootstrap_worker(void *) {
-    LOGI("v91 bootstrap worker waiting for game ELF");
+    LOGI("%s bootstrap worker waiting for game ELF", SHOTMETER_BUILD_LABEL);
     const struct timespec retry_delay{0, 250000000L};
     constexpr uint32_t kMaxChecks = 480; // 120 seconds maximum
     for (uint32_t attempt = 1; attempt <= kMaxChecks; ++attempt) {
         if (game_library_is_loaded_for_bootstrap()) {
-            LOGI("v91 bootstrap detected game ELF after %u checks", attempt);
+            LOGI("%s bootstrap detected game ELF after %u checks", SHOTMETER_BUILD_LABEL, attempt);
             const jint attach_result =
                 initialize_agent();
             const uint32_t init_state =
                 g_init_state.load(std::memory_order_acquire);
             if (attach_result == JNI_OK && init_state == 2) {
                 g_auto_bootstrap_state.store(2, std::memory_order_release);
-                LOGI("v91 bootstrap initialization completed");
+                LOGI("%s bootstrap initialization completed", SHOTMETER_BUILD_LABEL);
             } else {
                 g_auto_bootstrap_state.store(3, std::memory_order_release);
-                LOGE("v91 bootstrap initialization did not complete: attach=%d state=%u",
+                LOGE("%s bootstrap initialization did not complete: attach=%d state=%u",
                      attach_result, init_state);
             }
             return nullptr;
@@ -3050,7 +3133,7 @@ static void *auto_bootstrap_worker(void *) {
         nanosleep(&retry_delay, nullptr);
     }
     g_auto_bootstrap_state.store(3, std::memory_order_release);
-    LOGE("v91 bootstrap timed out waiting for the game ELF");
+    LOGE("%s bootstrap timed out waiting for the game ELF", SHOTMETER_BUILD_LABEL);
     return nullptr;
 }
 
@@ -3058,8 +3141,8 @@ static bool start_auto_bootstrap(const char *origin) {
     uint32_t expected = 0;
     if (!g_auto_bootstrap_state.compare_exchange_strong(
             expected, 1, std::memory_order_acq_rel)) {
-        LOGI("v91 bootstrap duplicate start ignored from %s; state=%u",
-             origin ? origin : "unknown", expected);
+        LOGI("%s bootstrap duplicate start ignored from %s; state=%u",
+             SHOTMETER_BUILD_LABEL, origin ? origin : "unknown", expected);
         return expected == 1 || expected == 2;
     }
 
@@ -3068,12 +3151,12 @@ static bool start_auto_bootstrap(const char *origin) {
         pthread_create(&worker, nullptr, auto_bootstrap_worker, nullptr);
     if (create_result != 0) {
         g_auto_bootstrap_state.store(3, std::memory_order_release);
-        LOGE("v91 bootstrap worker creation failed from %s: %d",
-             origin ? origin : "unknown", create_result);
+        LOGE("%s bootstrap worker creation failed from %s: %d",
+             SHOTMETER_BUILD_LABEL, origin ? origin : "unknown", create_result);
         return false;
     }
     pthread_detach(worker);
-    LOGI("v91 bootstrap worker started from %s", origin ? origin : "unknown");
+    LOGI("%s bootstrap worker started from %s", SHOTMETER_BUILD_LABEL, origin ? origin : "unknown");
     return true;
 }
 

@@ -57,7 +57,7 @@ jobs:
       - name: Build main-host objects and separate shotmeter plugin
         run: |
           cmake --build build-android --config Release --parallel 2 \
-            --target pot_mod_main_host_inject_objects shotmeter_dobby_v91_selectable_agent
+            --target pot_mod_main_host_inject_objects shotmeter_dobby_v91_selectable_agent shotmeter_dobby_v92_touch_gui_agent
 
       - name: Inspect host objects and plugin ABI
         shell: bash
@@ -78,22 +78,30 @@ jobs:
           echo "Host stack-check import:"
           readelf --syms "$OBJ/src/pot_mod_native_menu_host.cpp.o" "$OBJ/src/pot_mod_shotmeter_loader.cpp.o" | grep -F "__stack_chk_fail" || true
           PLUGIN="build-android/libshotmeter-v91.so"
+          PLUGIN_V92="build-android/libshotmeter-v92.so"
           test -s "$PLUGIN"
-          echo "Shotmeter plugin ELF header:"
-          readelf -h "$PLUGIN" | grep -E "Class:|Machine:"
-          echo "Shotmeter plugin exported API symbols:"
-          readelf --dyn-syms --wide "$PLUGIN" | grep -E "Shotmeter_GetApi|Agent_OnAttach|JNI_OnLoad" || true
-          echo "Shotmeter plugin dynamic section:"
-          readelf -d "$PLUGIN" || true
+          test -s "$PLUGIN_V92"
+          echo "Shotmeter v92 plugin ELF header:"
+          readelf -h "$PLUGIN_V92" | grep -E "Class:|Machine:"
+          readelf -h "$PLUGIN_V92" | grep -q "Machine:.*AArch64"
+          readelf -d "$PLUGIN_V92" | grep -F "Library soname: [libshotmeter.so]"
+          readelf --dyn-syms --wide "$PLUGIN_V92" | grep -F "Shotmeter_GetApi"
+          readelf --dyn-syms --wide "$PLUGIN_V92" | grep -F "Agent_OnAttach"
+          readelf --dyn-syms --wide "$PLUGIN_V92" | grep -F "JNI_OnLoad"
+          strings "$PLUGIN_V92" | grep -F "ShotmeterDobbyV92"
+          strings "$PLUGIN_V92" | grep -F "touch_consumed"
+          echo "Shotmeter v92 plugin dynamic section:"
+          readelf -d "$PLUGIN_V92"
 
       - name: Upload in-place injection inputs
         uses: actions/upload-artifact@v4
         with:
-          name: pot-mod-main-elf-injection-inputs-arm64
+          name: pot-mod-v92-injection-inputs-arm64
           path: |
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_native_menu_host.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_shotmeter_loader.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_init_array_thunk.S.o
             build-android/libshotmeter-v91.so
+            build-android/libshotmeter-v92.so
             tools/inject_pot_mod_into_main_elf.py
           if-no-files-found: error

@@ -20,11 +20,13 @@
 
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#include <android/log.h>
 #include <math.h>
 #include <string.h>
 #include <stdint.h>
 #include <time.h>
 #include <pthread.h>
+#include <atomic>
 #include <vector>
 #include "shotmeter_plugin_api.h"
 
@@ -402,6 +404,12 @@ static struct {
 } UI;
 
 static pthread_mutex_t g_shotgui_mutex = PTHREAD_MUTEX_INITIALIZER;
+static std::atomic<uint32_t> g_shotgui_render_count{0};
+static std::atomic<int32_t> g_shotgui_render_status{0};
+// Render status: 0=never called, 1=hidden, 2=no EGL context,
+// 3=invalid EGL display/surface, 4=surface query failed,
+// 5=GL initialization failed, 6=GUI drew successfully.
+#define SHOTGUI_LOG_TAG "ShotmeterGUIv92"
 
 // Horn animation (simplified port)
 static struct {
@@ -499,10 +507,24 @@ static void makeFontBytes(uint8_t* out) {
 
 static GLuint compileShader(GLenum type, const char* const* src, int n) {
     GLuint s = glCreateShader(type);
+    if (!s) {
+        __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
+                            "glCreateShader failed type=%u", type);
+        return 0;
+    }
     glShaderSource(s, n, src, nullptr);
     glCompileShader(s);
-    GLint ok = 0; glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) { glDeleteShader(s); return 0; }
+    GLint ok = 0;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[768] = {};
+        GLsizei written = 0;
+        glGetShaderInfoLog(s, static_cast<GLsizei>(sizeof(log)), &written, log);
+        __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
+                            "shader compile failed type=%u: %s", type, log);
+        glDeleteShader(s);
+        return 0;
+    }
     return s;
 }
 
@@ -511,14 +533,37 @@ static GLuint linkProgram(const char* vs, const char* fs, const char* prefix = "
     const char* fsrc[2] = { prefix, fs };
     GLuint v = compileShader(GL_VERTEX_SHADER, vsrc, 1);
     GLuint f = compileShader(GL_FRAGMENT_SHADER, fsrc, prefix[0] ? 2 : 1);
-    if (!v || !f) return 0;
+    if (!v || !f) {
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        return 0;
+    }
     GLuint p = glCreateProgram();
-    glAttachShader(p, v); glAttachShader(p, f);
+    if (!p) {
+        glDeleteShader(v);
+        glDeleteShader(f);
+        __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
+                            "glCreateProgram failed");
+        return 0;
+    }
+    glAttachShader(p, v);
+    glAttachShader(p, f);
     glBindAttribLocation(p, 0, "aPos");
     glLinkProgram(p);
-    glDeleteShader(v); glDeleteShader(f);
-    GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    return ok ? p : 0;
+    glDeleteShader(v);
+    glDeleteShader(f);
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[768] = {};
+        GLsizei written = 0;
+        glGetProgramInfoLog(p, static_cast<GLsizei>(sizeof(log)), &written, log);
+        __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
+                            "program link failed: %s", log);
+        glDeleteProgram(p);
+        return 0;
+    }
+    return p;
 }
 
 static GLuint linkTextProgram() {
@@ -526,16 +571,39 @@ static GLuint linkTextProgram() {
     const char* fsrc[1] = { FS_TEXT };
     GLuint v = compileShader(GL_VERTEX_SHADER, vsrc, 1);
     GLuint f = compileShader(GL_FRAGMENT_SHADER, fsrc, 1);
-    if (!v || !f) return 0;
+    if (!v || !f) {
+        if (v) glDeleteShader(v);
+        if (f) glDeleteShader(f);
+        return 0;
+    }
     GLuint p = glCreateProgram();
-    glAttachShader(p, v); glAttachShader(p, f);
+    if (!p) {
+        glDeleteShader(v);
+        glDeleteShader(f);
+        __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
+                            "glCreateProgram failed for text program");
+        return 0;
+    }
+    glAttachShader(p, v);
+    glAttachShader(p, f);
     glBindAttribLocation(p, 0, "aPos");
     glBindAttribLocation(p, 1, "aUV");
     glBindAttribLocation(p, 2, "aColor");
     glLinkProgram(p);
-    glDeleteShader(v); glDeleteShader(f);
-    GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    return ok ? p : 0;
+    glDeleteShader(v);
+    glDeleteShader(f);
+    GLint ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[768] = {};
+        GLsizei written = 0;
+        glGetProgramInfoLog(p, static_cast<GLsizei>(sizeof(log)), &written, log);
+        __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
+                            "text program link failed: %s", log);
+        glDeleteProgram(p);
+        return 0;
+    }
+    return p;
 }
 
 static bool initGL() {
@@ -599,8 +667,16 @@ static bool initGL() {
     glGenTextures(1, &G.texFont);
     glBindTexture(GL_TEXTURE_2D, G.texFont);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_ALPHA, FONT_TEX_W, FONT_TEX_H, 0,
-                 GL_ALPHA, GL_UNSIGNED_BYTE, fbytes);
+    const GLint channelInternalFormat = G.es3 ? GL_R8 : GL_ALPHA;
+    const GLenum channelFormat = G.es3 ? GL_RED : GL_ALPHA;
+    if (G.es3) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_ONE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_ONE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_ONE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_RED);
+    }
+    glTexImage2D(GL_TEXTURE_2D, 0, channelInternalFormat, FONT_TEX_W, FONT_TEX_H, 0,
+                 channelFormat, GL_UNSIGNED_BYTE, fbytes);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -627,8 +703,14 @@ static bool initGL() {
     glGenTextures(1, &G.texNoise);
     glBindTexture(GL_TEXTURE_2D, G.texNoise);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_ALPHA, NOISE_SIZE, NOISE_SIZE, 0,
-                 GL_ALPHA, GL_UNSIGNED_BYTE, g_noise);
+    if (G.es3) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_ONE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_ONE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_ONE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_RED);
+    }
+    glTexImage2D(GL_TEXTURE_2D, 0, channelInternalFormat, NOISE_SIZE, NOISE_SIZE, 0,
+                 channelFormat, GL_UNSIGNED_BYTE, g_noise);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -1183,12 +1265,56 @@ extern "C" bool ShotGUI_IsVisible() {
     return visible;
 }
 
+extern "C" bool ShotGUI_ContainsPoint(float screenX, float screenY,
+                                       int32_t surfaceWidth, int32_t surfaceHeight) {
+    pthread_mutex_lock(&g_shotgui_mutex);
+    if (!UI.visible || !G.ok || surfaceWidth <= 0 || surfaceHeight <= 0 ||
+        G.W != surfaceWidth || G.H != surfaceHeight) {
+        pthread_mutex_unlock(&g_shotgui_mutex);
+        return false;
+    }
+
+    float scale = (static_cast<float>(surfaceWidth) * PANEL_MAX_W_FRAC) / PANEL_W;
+    float panelHeight = PANEL_H * scale;
+    const float maxByHeight = static_cast<float>(surfaceHeight) * 0.85f;
+    if (panelHeight > maxByHeight)
+        scale *= maxByHeight / panelHeight;
+    const float panelWidth = PANEL_W * scale;
+    panelHeight = PANEL_H * scale;
+    const float left = (static_cast<float>(surfaceWidth) - panelWidth) * 0.5f;
+    const float top = (static_cast<float>(surfaceHeight) - panelHeight) * 0.5f;
+    const bool inside = screenX >= left && screenX <= left + panelWidth &&
+                        screenY >= top && screenY <= top + panelHeight;
+    pthread_mutex_unlock(&g_shotgui_mutex);
+    return inside;
+}
+
+extern "C" int32_t ShotGUI_GetRenderStatus(void) {
+    return g_shotgui_render_status.load(std::memory_order_acquire);
+}
+
+extern "C" uint32_t ShotGUI_GetRenderCount(void) {
+    return g_shotgui_render_count.load(std::memory_order_acquire);
+}
+
 // Render the supplied GUI through the shotmeter plugin's already-installed
 // eglSwapBuffers hook. No second EGL hook or constructor is installed.
 extern "C" void ShotGUI_Render(EGLDisplay dpy, EGLSurface surf) {
     pthread_mutex_lock(&g_shotgui_mutex);
-    if (!UI.visible || eglGetCurrentContext() == EGL_NO_CONTEXT ||
-        surf == EGL_NO_SURFACE || surf != eglGetCurrentSurface(EGL_DRAW)) {
+    if (!UI.visible) {
+        g_shotgui_render_status.store(1, std::memory_order_release);
+        pthread_mutex_unlock(&g_shotgui_mutex);
+        return;
+    }
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT) {
+        g_shotgui_render_status.store(2, std::memory_order_release);
+        pthread_mutex_unlock(&g_shotgui_mutex);
+        return;
+    }
+    // eglSwapBuffers already supplies its target surface. Do not reject it
+    // because eglGetCurrentSurface(EGL_DRAW) differs on a multi-surface engine.
+    if (dpy == EGL_NO_DISPLAY || surf == EGL_NO_SURFACE) {
+        g_shotgui_render_status.store(3, std::memory_order_release);
         pthread_mutex_unlock(&g_shotgui_mutex);
         return;
     }
@@ -1197,6 +1323,7 @@ extern "C" void ShotGUI_Render(EGLDisplay dpy, EGLSurface surf) {
     if (eglQuerySurface(dpy, surf, EGL_WIDTH, &cw) != EGL_TRUE ||
         eglQuerySurface(dpy, surf, EGL_HEIGHT, &ch) != EGL_TRUE ||
         cw <= 0 || ch <= 0) {
+        g_shotgui_render_status.store(4, std::memory_order_release);
         pthread_mutex_unlock(&g_shotgui_mutex);
         return;
     }
@@ -1237,6 +1364,8 @@ extern "C" void ShotGUI_Render(EGLDisplay dpy, EGLSurface surf) {
     EGLContext ctx = eglGetCurrentContext();
     if (ctx != G.ctx) {
         G.ctx = ctx;
+        G.W = 0;
+        G.H = 0;
         G.ok = initGL();
     } else if (!G.ok) {
         static unsigned retryFrames = 0;
@@ -1254,6 +1383,10 @@ extern "C" void ShotGUI_Render(EGLDisplay dpy, EGLSurface surf) {
         stepHorn(dt);
         stepFlame(dt);
         drawGUI();
+        g_shotgui_render_count.fetch_add(1, std::memory_order_relaxed);
+        g_shotgui_render_status.store(6, std::memory_order_release);
+    } else {
+        g_shotgui_render_status.store(5, std::memory_order_release);
     }
 
     if (es3Now) glBindVertexArray((GLuint)oldVao);
