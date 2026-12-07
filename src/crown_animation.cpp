@@ -436,5 +436,5 @@ static void crownDraw(int W, int H) {
 
 // Registers the crown with the core when this file is part of the build. It draws after the
 // meter (order 0) and the flame (order 5), and before the banner (order 10).
-static OverlayModule g_crown = { "crown_animation", crownInit, crownStep, crownDraw, crownOnResult, 7, false };
+static OverlayModule g_crown = { "crown_animation", crownInit, crownStep, crownDraw, crownOnResult, 7, false, false };
 static OverlayRegistrar g_crownReg(&g_crown);
