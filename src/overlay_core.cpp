@@ -63,16 +63,24 @@ void register_module(OverlayModule *module) {
 
 bool create_quad(void) {
     if (g_quad_ready) return true;
+    GLint old_vao = 0, old_buffer = 0;
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &old_vao);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &old_buffer);
     const GLfloat vertices[] = {-1.0f,-1.0f, 1.0f,-1.0f, -1.0f,1.0f, 1.0f,1.0f};
     glGenVertexArrays(1, &g_quad_vao);
     glGenBuffers(1, &g_quad_vbo);
-    if (!g_quad_vao || !g_quad_vbo) return false;
+    if (!g_quad_vao || !g_quad_vbo) {
+        glBindVertexArray(static_cast<GLuint>(old_vao));
+        glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(old_buffer));
+        return false;
+    }
     glBindVertexArray(g_quad_vao);
     glBindBuffer(GL_ARRAY_BUFFER, g_quad_vbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), nullptr);
-    glBindVertexArray(0);
+    glBindVertexArray(static_cast<GLuint>(old_vao));
+    glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(old_buffer));
     g_quad_ready = glGetError() == GL_NO_ERROR;
     return g_quad_ready;
 }
