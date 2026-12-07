@@ -5,6 +5,7 @@
 #include <GLES3/gl3.h>
 #include <android/log.h>
 #include <string.h>
+#include <cmath>
 
 #define OVERLAY_LOG_TAG "ShotmeterOverlayCore"
 #define OLOGE(...) __android_log_print(ANDROID_LOG_ERROR, OVERLAY_LOG_TAG, __VA_ARGS__)
@@ -17,6 +18,9 @@ EGLContext g_context = EGL_NO_CONTEXT;
 GLuint g_quad_vbo = 0;
 GLuint g_quad_vao = 0;
 bool g_quad_ready = false;
+float g_meter_anchor_x = 0.0f;
+float g_meter_anchor_y = 0.0f;
+bool g_meter_anchor_valid = false;
 
 const char *kVertexSource =
     "attribute vec2 aPos;\n"
@@ -252,4 +256,21 @@ extern "C" int Shot_Release(float progress) {
 
 extern "C" void Shot_ReleaseResult(int result) {
     Overlay_NotifyResult(result);
+}
+
+void Overlay_SetMeterAnchor(float center_x_gl, float center_y_gl) {
+    if (!std::isfinite(center_x_gl) || !std::isfinite(center_y_gl)) {
+        g_meter_anchor_valid = false;
+        return;
+    }
+    g_meter_anchor_x = center_x_gl;
+    g_meter_anchor_y = center_y_gl;
+    g_meter_anchor_valid = true;
+}
+
+bool Overlay_GetMeterAnchor(float *center_x_gl, float *center_y_gl) {
+    if (!g_meter_anchor_valid || !center_x_gl || !center_y_gl) return false;
+    *center_x_gl = g_meter_anchor_x;
+    *center_y_gl = g_meter_anchor_y;
+    return true;
 }
