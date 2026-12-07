@@ -6,6 +6,7 @@
 #include <android/log.h>
 #include <string.h>
 #include <cmath>
+#include <string>
 
 #define OVERLAY_LOG_TAG "ShotmeterOverlayCore"
 #define OLOGE(...) __android_log_print(ANDROID_LOG_ERROR, OVERLAY_LOG_TAG, __VA_ARGS__)
@@ -51,6 +52,17 @@ GLuint compile_shader(GLenum type, const char *prefix, const char *source) {
     }
     glDeleteShader(shader);
     return 0;
+}
+
+void replace_all(std::string &value, const char *from, const char *to) {
+    if (!from || !to || !from[0]) return;
+    const std::string needle(from);
+    const std::string replacement(to);
+    size_t position = 0;
+    while ((position = value.find(needle, position)) != std::string::npos) {
+        value.replace(position, needle.size(), replacement);
+        position += replacement.size();
+    }
 }
 
 void register_module(OverlayModule *module) {
@@ -108,9 +120,36 @@ OverlayRegistrar::OverlayRegistrar(OverlayModule *module) {
 
 GLuint Overlay_MakeProgram(const char *prefix, const char *fragment_source) {
     if (!fragment_source) return 0;
-    const GLuint vs = compile_shader(GL_VERTEX_SHADER, nullptr, kVertexSource);
+
+    const GLubyte *version_bytes = glGetString(GL_VERSION);
+    const char *version = reinterpret_cast<const char *>(version_bytes);
+    const bool es3 = version && strstr(version, "OpenGL ES 3") != nullptr;
+
+    std::string vertex_source = kVertexSource;
+    std::string fragment_source_compat(fragment_source);
+    if (prefix && prefix[0]) fragment_source_compat.insert(0, prefix);
+
+    if (es3) {
+        vertex_source =
+            "#version 300 es\n"
+            "precision highp float;\n"
+            "in vec2 aPos;\n"
+            "void main() { gl_Position = vec4(aPos, 0.0, 1.0); }\n";
+
+        fragment_source_compat.insert(0, "#version 300 es\n");
+        replace_all(fragment_source_compat, "texture2D(", "texture(");
+        replace_all(fragment_source_compat, "gl_FragColor", "fragColor");
+        const size_t precision_end = fragment_source_compat.find("\n#endif\n");
+        if (precision_end == std::string::npos) {
+            OLOGE("GLES3 fragment shader lacks the expected precision block");
+            return 0;
+        }
+        fragment_source_compat.insert(precision_end + 8U, "\nout vec4 fragColor;\n");
+    }
+
+    const GLuint vs = compile_shader(GL_VERTEX_SHADER, nullptr, vertex_source.c_str());
     if (!vs) return 0;
-    const GLuint fs = compile_shader(GL_FRAGMENT_SHADER, prefix, fragment_source);
+    const GLuint fs = compile_shader(GL_FRAGMENT_SHADER, nullptr, fragment_source_compat.c_str());
     if (!fs) {
         glDeleteShader(vs);
         return 0;
