@@ -297,6 +297,9 @@ static bool build_native_pot_mod_page(void) {
         return false;
     }
 
+    // Keep the native Options page header fields intact. The current visible
+    // "Gameplay Settings" title is inherited from this descriptor template;
+    // v91 deliberately does not alter it until the exact title field is verified.
     memcpy(page_descriptor, page_template, kMenuDescriptorBytes);
     memcpy(page_rows, row_template, kOptionRowBytes);
 
