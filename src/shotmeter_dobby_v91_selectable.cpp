@@ -3126,7 +3126,7 @@ static void *auto_bootstrap_worker(void *) {
             } else {
                 g_auto_bootstrap_state.store(3, std::memory_order_release);
                 LOGE("%s bootstrap initialization did not complete: attach=%d state=%u",
-                     attach_result, init_state);
+                     SHOTMETER_BUILD_LABEL, attach_result, init_state);
             }
             return nullptr;
         }
