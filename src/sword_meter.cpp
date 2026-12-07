@@ -397,5 +397,5 @@ static void swordDraw(int W, int H) {
 }
 
 // Registers the sword meter with the core when this file is part of the build.
-static OverlayModule g_sword = { "sword_meter", swordInit, swordStep, swordDraw, swordOnResult, 0, false };
+static OverlayModule g_sword = { "sword_meter", swordInit, swordStep, swordDraw, swordOnResult, 0, false, false };
 static OverlayRegistrar g_swordReg(&g_sword);
