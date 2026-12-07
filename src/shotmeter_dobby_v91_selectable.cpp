@@ -1464,7 +1464,7 @@ static void draw_horn(int surfaceW, int surfaceH, int anchorX, int anchorY,
         glGetVertexAttribPointerv(0, GL_VERTEX_ATTRIB_ARRAY_POINTER, &a0Pointer);
     }
 
-    const float scale = (160.0f * std::max(0.72f, std::min(1.35f, static_cast<float>(sh) / 720.0f))) / 319.0f;
+    const float scale = (160.0f * std::max(0.72f, std::min(1.35f, surfaceH / 720.0f))) / 319.0f;
     /* Retain the v50-v53 anchor math, but shift farther right to clear the shooting hand. */
     const float meterShiftX = kMeterShiftDesignX * scale;
     const float meterShiftDown = 0.5f * scale;
@@ -2058,7 +2058,7 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
     const uint32_t selectedGreenFx = g_selected_green_animation.load(std::memory_order_acquire);
     const bool overlayReady = Overlay_Initialize();
     const float swordAnchorScale =
-        (160.0f * std::max(0.72f, std::min(1.35f, surfaceH / 720.0f))) / 319.0f;
+        (160.0f * std::max(0.72f, std::min(1.35f, static_cast<float>(sh) / 720.0f))) / 319.0f;
     const float swordAnchorX = static_cast<float>(ax) +
         (43.0f + kMeterShiftDesignX) * swordAnchorScale;
     const float swordAnchorY = static_cast<float>(ay) - 111.5f * swordAnchorScale;
