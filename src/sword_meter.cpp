@@ -323,8 +323,6 @@ static bool swordInit() {
     G.uShine  = glGetUniformLocation(G.prog, "uShine");
     G.uTime   = glGetUniformLocation(G.prog, "uTime");
     G.uAlpha  = glGetUniformLocation(G.prog, "uAlpha");
-    glUseProgram(G.prog);                  // the core restores the game's program afterwards
-    glUniform1f(G.uAlpha, 1.0f);
     return true;
 }
 
@@ -393,6 +391,7 @@ static void swordDraw(int W, int H) {
     glUniform1f(G.uGlow, glow);
     glUniform1f(G.uShine, shine);
     glUniform1f(G.uTime, t);
+    glUniform1f(G.uAlpha, 1.0f);
     Overlay_BindQuad();
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
