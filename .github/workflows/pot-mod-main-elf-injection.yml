@@ -57,7 +57,7 @@ jobs:
       - name: Build main-host objects and separate shotmeter plugin
         run: |
           cmake --build build-android --config Release --parallel 2 \
-            --target pot_mod_main_host_inject_objects shotmeter_dobby_v71_green_fps_agent
+            --target pot_mod_main_host_inject_objects shotmeter_dobby_v91_selectable_agent
 
       - name: Inspect host objects and plugin ABI
         shell: bash
@@ -77,7 +77,7 @@ jobs:
           done
           echo "Host stack-check import:"
           readelf --syms "$OBJ/src/pot_mod_native_menu_host.cpp.o" "$OBJ/src/pot_mod_shotmeter_loader.cpp.o" | grep -F "__stack_chk_fail" || true
-          PLUGIN="build-android/libshotmeter-v71.so"
+          PLUGIN="build-android/libshotmeter-v91.so"
           test -s "$PLUGIN"
           echo "Shotmeter plugin ELF header:"
           readelf -h "$PLUGIN" | grep -E "Class:|Machine:"
@@ -94,6 +94,6 @@ jobs:
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_native_menu_host.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_shotmeter_loader.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_init_array_thunk.S.o
-            build-android/libshotmeter-v71.so
+            build-android/libshotmeter-v91.so
             tools/inject_pot_mod_into_main_elf.py
           if-no-files-found: error
