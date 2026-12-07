@@ -246,7 +246,10 @@ static bool pot_mod_toggle_increment(void) {
 }
 
 static bool pot_mod_toggle_decrement(void) {
-    if (!pot_mod_toggle_get_enabled()) return true;
+    if (!pot_mod_toggle_get_enabled()) {
+        g_shotmeter_on_requested.store(0U, std::memory_order_release);
+        return true;
+    }
     g_shotmeter_on_requested.store(0U, std::memory_order_release);
     const int32_t status = PotMod_Shotmeter_SetEnabled(0U);
     if (status == SHOTMETER_PLUGIN_OK)
