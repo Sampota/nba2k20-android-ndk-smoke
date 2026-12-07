@@ -1032,26 +1032,34 @@ set(_shotmeter_dobby_v71_agent_map
     "${CMAKE_CURRENT_BINARY_DIR}/shotmeter-agent-dobby-v71.map.txt")
 file(WRITE "${_shotmeter_dobby_v71_agent_map}"
     "{ global: Agent_OnAttach; Agent_OnUnload; JNI_OnLoad; shotmeter_plugin_*; Shotmeter_GetApi; local: *; };")
-add_library(shotmeter_dobby_v71_green_fps_agent
+set_source_files_properties(
+    src/sword_meter.cpp
+    src/crown_animation.cpp
+    PROPERTIES COMPILE_DEFINITIONS SWORD_METER)
+
+add_library(shotmeter_dobby_v91_selectable_agent
     SHARED
-    src/shotmeter_dobby_v71_green_fps.cpp
-    src/shotmeter_gui_overlay.cpp)
-target_link_libraries(shotmeter_dobby_v71_green_fps_agent PRIVATE
+    src/shotmeter_dobby_v91_selectable.cpp
+    src/SHOTMETER_GUI.cpp
+    src/overlay_core.cpp
+    src/sword_meter.cpp
+    src/crown_animation.cpp)
+target_link_libraries(shotmeter_dobby_v91_selectable_agent PRIVATE
     dobby_static ${android_log} ${android_dl} ${android_egl} ${android_glesv3} ${android_opensles}
     c++_shared)
-target_include_directories(shotmeter_dobby_v71_green_fps_agent PRIVATE include)
-target_compile_features(shotmeter_dobby_v71_green_fps_agent PRIVATE cxx_std_17)
-target_compile_options(shotmeter_dobby_v71_green_fps_agent PRIVATE
+target_include_directories(shotmeter_dobby_v91_selectable_agent PRIVATE include)
+target_compile_features(shotmeter_dobby_v91_selectable_agent PRIVATE cxx_std_17)
+target_compile_options(shotmeter_dobby_v91_selectable_agent PRIVATE
     -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-but-set-variable -Wno-unused-parameter -fvisibility=hidden)
-target_link_options(shotmeter_dobby_v71_green_fps_agent PRIVATE
+target_link_options(shotmeter_dobby_v91_selectable_agent PRIVATE
     ${_shadowhook_arch_link_flags}
     -Wl,-soname,libshotmeter.so
     -Wl,--no-as-needed
     -Wl,--exclude-libs,ALL
     -Wl,--gc-sections
     "-Wl,--version-script=${_shotmeter_dobby_v71_agent_map}")
-set_target_properties(shotmeter_dobby_v71_green_fps_agent PROPERTIES
-    OUTPUT_NAME "shotmeter-v71"
+set_target_properties(shotmeter_dobby_v91_selectable_agent PROPERTIES
+    OUTPUT_NAME "shotmeter-v91"
     NO_SONAME YES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN YES)
