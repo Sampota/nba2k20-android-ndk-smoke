@@ -2230,9 +2230,6 @@ static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
         ShotGUI_IsVisible();
 #if defined(SHOTMETER_BUILD_V94)
     static uint32_t liveFps = 0U;
-    const uint32_t sampledFps = update_live_fps_counter();
-    if (sampledFps != 0U) liveFps = sampledFps;
-    ShotGUI_SetFpsDiagnostic(true, liveFps);
     const bool fps_diagnostic_visible = true;
 #else
     const bool fps_diagnostic_visible = false;
@@ -2267,7 +2264,18 @@ static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
                  g_game_touches_forwarded.load(std::memory_order_relaxed));
         }
     }
-    return g_original_swap ? g_original_swap(display, surface) : EGL_FALSE;
+    const EGLBoolean swapResult =
+        g_original_swap ? g_original_swap(display, surface) : EGL_FALSE;
+#if defined(SHOTMETER_BUILD_V94)
+    // Count only successfully presented EGL swaps, then publish the sample for
+    // the next frame's HUD draw. Failed swaps must not inflate the diagnostic.
+    if (swapResult == EGL_TRUE) {
+        const uint32_t sampledFps = update_live_fps_counter();
+        if (sampledFps != 0U) liveFps = sampledFps;
+    }
+    ShotGUI_SetFpsDiagnostic(true, liveFps);
+#endif
+    return swapResult;
 }
 
 /*
