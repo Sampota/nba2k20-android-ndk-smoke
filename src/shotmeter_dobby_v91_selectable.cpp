@@ -38,6 +38,7 @@ extern "C" bool ShotGUI_ContainsPoint(float screen_x, float screen_y,
                                        int32_t surface_width, int32_t surface_height);
 extern "C" int32_t ShotGUI_GetRenderStatus(void);
 extern "C" uint32_t ShotGUI_GetRenderCount(void);
+extern "C" void ShotGUI_SetFpsDiagnostic(bool enabled, uint32_t fps);
 extern "C" void SwordMeter_Set(float fill01);
 extern "C" void SwordMeter_SetVisible(bool visible);
 extern "C" void SwordMeter_SetPerfectEffectEnabled(bool enabled);
@@ -45,7 +46,11 @@ extern "C" void CrownAnimation_SetEnabled(bool enabled);
 
 
 // v67 CI output-path verification was corrected in the companion workflow.
-#if defined(SHOTMETER_BUILD_V93)
+#if defined(SHOTMETER_BUILD_V94)
+#define LOG_TAG "ShotmeterDobbyV94"
+#define SHOTMETER_BUILD_LABEL "v94"
+#define DIAG_NAME "shotmeter.dobby-v94-selectable-fps-diagnostic"
+#elif defined(SHOTMETER_BUILD_V93)
 #define LOG_TAG "ShotmeterDobbyV93"
 #define SHOTMETER_BUILD_LABEL "v93"
 #define DIAG_NAME "shotmeter.dobby-v93-gui-render-nav-safety"
@@ -77,6 +82,7 @@ static const char kBalancedDiceSymbol[] = "_Z30PHY_LaunchShotBalancedDiceRollP8A
 static const char kGetLocationSymbol[] = "_ZNK8AI_ACTOR11GetLocationEPDv4_f";
 static const char kDistanceSymbol[] = "_Z32MTH_GetDistanceFromPointToBasketPKDv4_f";
 static const char kGradeSymbol[] = "_Z40JumpshotFeedback_TranslatePercentToGradeff";
+static constexpr uintptr_t kTargetFramerateGetOffset = 0x01510A74ULL;
 
 using DoDrawFn = void (*)(void *, void *);
 using HeadFn = void (*)(void *, float *);
@@ -89,6 +95,7 @@ using BalancedDiceFn = void (*)(void *, void *, int32_t, float, bool, int32_t, i
 using GetLocationFn = void (*)(const void *, float *);
 using DistanceFn = float (*)(const float *);
 using GradeFn = int32_t (*)(float, float);
+using TargetFramerateGetFn = int32_t (*)(void);
 
 static void *g_game = nullptr;
 static const char *g_game_name = "not-found";
@@ -128,6 +135,9 @@ static BalancedDiceFn g_original_balanced_dice = nullptr;
 static GetLocationFn g_get_location = nullptr;
 static DistanceFn g_get_distance = nullptr;
 static GradeFn g_translate_grade = nullptr;
+static TargetFramerateGetFn g_original_target_framerate_get = nullptr;
+static int g_fps_hook_code = -999;
+static std::atomic<uint32_t> g_fps_hook_calls{0};
 static int g_probability_hook_code = -999;
 static std::atomic<uint32_t> g_probability_enabled{0};
 static std::atomic<uint32_t> g_probability_hook_calls{0}, g_probability_modified_shots{0};
@@ -164,6 +174,8 @@ static std::atomic<uint32_t> g_customization_tab{0};
 static std::atomic<uint32_t> g_selected_design{0};
 static std::atomic<uint32_t> g_selected_audio{0};
 static std::atomic<uint32_t> g_selected_green_animation{0};
+// 0=Default (stock), 1=60 FPS, 2=90 FPS.
+static std::atomic<uint32_t> g_fps_mode{0};
 static std::atomic<int32_t> g_pending_overlay_result{-1};
 static std::atomic<uint64_t> g_overlay_last_frame_ns{0};
 static pthread_mutex_t g_plugin_settings_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -493,6 +505,50 @@ static bool derive_saved_view(void) {
     const uintptr_t gameBase = reinterpret_cast<uintptr_t>(info.dli_fbase);
     g_game_base = gameBase;
     g_saved_view = gameBase + kManagerOffset + kSavedViewOffset;
+    return true;
+}
+
+static int32_t target_framerate_get_proxy(void) {
+    const TargetFramerateGetFn original = g_original_target_framerate_get;
+    const int32_t stock = original ? original() : 60;
+    g_fps_hook_calls.fetch_add(1, std::memory_order_relaxed);
+    switch (g_fps_mode.load(std::memory_order_acquire)) {
+        case 1U: return 60;
+        case 2U: return 90;
+        default: return stock;
+    }
+}
+
+static bool install_target_framerate_hook(void) {
+    if (!g_game_base) {
+        g_fps_hook_code = -1007;
+        return false;
+    }
+    auto *target = reinterpret_cast<const uint32_t *>(
+        g_game_base + kTargetFramerateGetOffset);
+    // Fingerprint from the exact clean ARM64 binary: ADRP / LDR / RET.
+    // Refuse to patch if the installed main library is a different build.
+    static constexpr uint32_t expected[3] = {
+        0xF0009F28U, 0xB9489100U, 0xD65F03C0U
+    };
+    if (memcmp(target, expected, sizeof(expected)) != 0) {
+        g_fps_hook_code = -1008;
+        LOGE("TargetFramerate_Get fingerprint mismatch at offset 0x%lx",
+             static_cast<unsigned long>(kTargetFramerateGetOffset));
+        return false;
+    }
+    void *original = nullptr;
+    g_fps_hook_code = DobbyHook(
+        reinterpret_cast<void *>(g_game_base + kTargetFramerateGetOffset),
+        reinterpret_cast<void *>(&target_framerate_get_proxy), &original);
+    g_original_target_framerate_get = reinterpret_cast<TargetFramerateGetFn>(original);
+    if (g_fps_hook_code != 0 || !g_original_target_framerate_get) {
+        LOGE("TargetFramerate_Get hook failed: code=%d original=%p",
+             g_fps_hook_code, original);
+        return false;
+    }
+    LOGI("TargetFramerate_Get hook installed at %p; stock mode remains pass-through",
+         reinterpret_cast<void *>(g_game_base + kTargetFramerateGetOffset));
     return true;
 }
 
@@ -1473,14 +1529,6 @@ static void draw_horn(int surfaceW, int surfaceH, int anchorX, int anchorY,
         glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
     }
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    /* Claude's head-anchored noise flame draws after the meter and before feedback. */
-    if (fireActive) {
-        if (draw_claude_flame(surfaceH, anchorX, anchorY, scale, fireElapsed))
-            g_perfect_fire_draw_calls.fetch_add(1, std::memory_order_relaxed);
-        else
-            g_perfect_fire_draw_failures.fetch_add(1, std::memory_order_relaxed);
-    }
-
     if (G.es3) glBindVertexArray(oldVao);
     else {
         glBindBuffer(GL_ARRAY_BUFFER, a0Buffer);
@@ -1514,6 +1562,78 @@ static float banner_ease_out_back(float value) {
 
 /* Claude's SDF neon banner is drawn by the existing EGL hook. Its label index
    is derived only from the real game release enum (1..5), never from fill. */
+static bool draw_claude_flame_overlay(int surfaceH, int anchorX, int anchorY,
+                                       float scale, float elapsed) {
+    if (!G.ok || !G.flameOk) return false;
+
+    GLint oldProgram=0, oldViewport[4]={0,0,0,0}, oldBuffer=0, oldVao=0;
+    GLint srcRgb=GL_ONE, dstRgb=GL_ZERO, srcA=GL_ONE, dstA=GL_ZERO;
+    GLint eqRgb=GL_FUNC_ADD, eqA=GL_FUNC_ADD;
+    GLint a0Enabled=0, a0Size=4, a0Type=GL_FLOAT, a0Normalized=0;
+    GLint a0Stride=0, a0Buffer=0;
+    void *a0Pointer=nullptr;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
+    glGetIntegerv(GL_VIEWPORT, oldViewport);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &oldBuffer);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &srcRgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &dstRgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &srcA);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &dstA);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &eqRgb);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &eqA);
+    const GLboolean wasBlend=glIsEnabled(GL_BLEND);
+    const GLboolean wasDepth=glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean wasScissor=glIsEnabled(GL_SCISSOR_TEST);
+    const GLboolean wasCull=glIsEnabled(GL_CULL_FACE);
+    const GLboolean wasStencil=glIsEnabled(GL_STENCIL_TEST);
+    if (G.es3) glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &oldVao);
+    else {
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &a0Enabled);
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_SIZE, &a0Size);
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_TYPE, &a0Type);
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, &a0Normalized);
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &a0Stride);
+        glGetVertexAttribiv(0, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &a0Buffer);
+        glGetVertexAttribPointerv(0, GL_VERTEX_ATTRIB_ARRAY_POINTER, &a0Pointer);
+    }
+
+    if (wasDepth) glDisable(GL_DEPTH_TEST);
+    if (wasScissor) glDisable(GL_SCISSOR_TEST);
+    if (wasCull) glDisable(GL_CULL_FACE);
+    if (wasStencil) glDisable(GL_STENCIL_TEST);
+    glEnable(GL_BLEND);
+    glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA,
+                        GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    if (G.es3) glBindVertexArray(G.vao);
+    else {
+        glBindBuffer(GL_ARRAY_BUFFER, G.vbo);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    }
+
+    const bool ok = draw_claude_flame(surfaceH, anchorX, anchorY, scale, elapsed);
+
+    if (G.es3) glBindVertexArray(static_cast<GLuint>(oldVao));
+    else {
+        glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(a0Buffer));
+        glVertexAttribPointer(0, a0Size, a0Type, a0Normalized, a0Stride, a0Pointer);
+        if (!a0Enabled) glDisableVertexAttribArray(0);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(oldBuffer));
+    glUseProgram(static_cast<GLuint>(oldProgram));
+    glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
+    glBlendEquationSeparate(static_cast<GLenum>(eqRgb), static_cast<GLenum>(eqA));
+    glBlendFuncSeparate(static_cast<GLenum>(srcRgb), static_cast<GLenum>(dstRgb),
+                        static_cast<GLenum>(srcA), static_cast<GLenum>(dstA));
+    if (wasBlend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+    if (wasDepth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    if (wasScissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    if (wasCull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+    if (wasStencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
+    return ok;
+}
+
 static void draw_banner(int viewportX, int viewportY, int surfaceW, int surfaceH,
                         int anchorX, int anchorY, int resultTiming, float elapsed) {
     if (!G.ok || !G.bannerOk || resultTiming < 1 || resultTiming > 5) return;
@@ -2032,7 +2152,7 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
     SwordMeter_Set(progress);
     SwordMeter_SetVisible(useSword);
     SwordMeter_SetPerfectEffectEnabled(useSword && selectedGreenFx != 1U);
-    CrownAnimation_SetEnabled(selectedGreenFx == 1U || selectedGreenFx == 2U);
+    CrownAnimation_SetEnabled(selectedGreenFx == 1U);
 
     const int32_t pendingResult = g_pending_overlay_result.exchange(-1, std::memory_order_acq_rel);
     if (pendingResult >= 0 && pendingResult <= 4)
@@ -2048,11 +2168,20 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
     if (overlayReady) Overlay_Step(overlayDt);
 
     if (!useSword) {
-        const bool useLegacyFlame = selectedGreenFx == 0U || selectedGreenFx == 2U;
         draw_horn(vp[2], vp[3], ax, ay, progress, perfect, resultTiming,
-                  fireActive && useLegacyFlame, fireElapsed);
+                  false, fireElapsed);
     }
     if (overlayReady) Overlay_Draw(vp[2], vp[3]);
+
+    // The fire pass is independent of meter style: it follows either Horn or Sword.
+    if (fireActive && selectedGreenFx == 0U) {
+        const float fireScale =
+            (160.0f * std::max(0.72f, std::min(1.35f, static_cast<float>(sh) / 720.0f))) / 319.0f;
+        if (draw_claude_flame_overlay(sh, ax, ay, fireScale, fireElapsed))
+            g_perfect_fire_draw_calls.fetch_add(1, std::memory_order_relaxed);
+        else
+            g_perfect_fire_draw_failures.fetch_add(1, std::memory_order_relaxed);
+    }
 
     if (resultActive && resultTiming >= 1 && resultTiming <= 5) {
         const uint64_t resultStartNs = g_result_started_ns.load(std::memory_order_acquire);
@@ -2069,17 +2198,52 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
 __attribute__((noinline))
 static void draw_customization_ui(EGLDisplay display, EGLSurface surface);
 
+#if defined(SHOTMETER_BUILD_V94)
+static uint32_t update_live_fps_counter(void) {
+    // eglSwapBuffers is called on the game's render thread; count swaps over
+    // a rolling one-second window and report the measured rate, not the target.
+    static uint64_t windowStartNs = 0;
+    static uint32_t frameCount = 0;
+    const uint64_t now = monotonic_ns();
+    if (windowStartNs == 0U) {
+        windowStartNs = now;
+        frameCount = 1U;
+        return 0U;
+    }
+    ++frameCount;
+    const uint64_t elapsed = now - windowStartNs;
+    if (elapsed >= 1000000000ULL) {
+        const double measured = static_cast<double>(frameCount) *
+            1000000000.0 / static_cast<double>(elapsed);
+        const uint32_t fps = static_cast<uint32_t>(measured + 0.5);
+        windowStartNs = now;
+        frameCount = 0U;
+        return fps;
+    }
+    return 0U;
+}
+#endif
+
 static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
     const bool customization_open =
         g_customization_open.load(std::memory_order_acquire) != 0 &&
         ShotGUI_IsVisible();
+#if defined(SHOTMETER_BUILD_V94)
+    static uint32_t liveFps = 0U;
+    const uint32_t sampledFps = update_live_fps_counter();
+    if (sampledFps != 0U) liveFps = sampledFps;
+    ShotGUI_SetFpsDiagnostic(true, liveFps);
+    const bool fps_diagnostic_visible = true;
+#else
+    const bool fps_diagnostic_visible = false;
+#endif
 
     // Keep the gameplay meter alive while the customization panel is open.
     // The GUI renderer saves/restores the GL state it changes, so it can be
     // drawn last without replacing the game's normal frame or shotmeter draw.
     draw_overlay(display, surface);
 
-    if (customization_open) {
+    if (customization_open || fps_diagnostic_visible) {
         EGLint width = 0, height = 0;
         if (display != EGL_NO_DISPLAY && surface != EGL_NO_SURFACE &&
             eglQuerySurface(display, surface, EGL_WIDTH, &width) == EGL_TRUE &&
@@ -2090,9 +2254,9 @@ static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
         }
 
         ShotGUI_Render(display, surface);
-        const uint32_t frame =
-            g_gui_swap_frames.fetch_add(1, std::memory_order_relaxed) + 1U;
-        if (frame == 1U || (frame % 300U) == 0U) {
+        const uint32_t frame = customization_open
+            ? g_gui_swap_frames.fetch_add(1, std::memory_order_relaxed) + 1U : 0U;
+        if (customization_open && (frame == 1U || (frame % 300U) == 0U)) {
             LOGI("%s GUI status=%d rendered_frames=%u surface=%dx%d "
                  "touch_consumed=%u game_forwarded=%u",
                  SHOTMETER_BUILD_LABEL, ShotGUI_GetRenderStatus(),
@@ -2651,11 +2815,12 @@ static int32_t save_plugin_settings_internal(void) {
     char contents[160];
     const int length = snprintf(
         contents, sizeof(contents),
-        "version=1\nenabled=%u\ndesign=%u\naudio=%u\ngreen_animation=%u\n",
+        "version=1\nenabled=%u\ndesign=%u\naudio=%u\ngreen_animation=%u\nfps_mode=%u\n",
         g_plugin_enabled.load(std::memory_order_acquire),
         g_selected_design.load(std::memory_order_acquire),
         g_selected_audio.load(std::memory_order_acquire),
-        g_selected_green_animation.load(std::memory_order_acquire));
+        g_selected_green_animation.load(std::memory_order_acquire),
+        g_fps_mode.load(std::memory_order_acquire));
     if (length <= 0 || static_cast<size_t>(length) >= sizeof(contents))
         return SHOTMETER_PLUGIN_ERROR_IO;
 
@@ -2700,18 +2865,24 @@ static void load_plugin_settings(void) {
     close(fd);
     if (count <= 0) return;
 
-    unsigned version = 0, enabled = 0, design = 0, audio = 0, green_animation = 0;
+    unsigned version = 0, enabled = 0, design = 0, audio = 0;
+    unsigned green_animation = 0, fps_mode = 0;
     const int fields = sscanf(contents,
-        "version=%u\nenabled=%u\ndesign=%u\naudio=%u\ngreen_animation=%u",
-        &version, &enabled, &design, &audio, &green_animation);
-    if (fields != 5 || version != SHOTMETER_PLUGIN_API_VERSION ||
-        enabled > 1 || design > 255 || audio > 255 || green_animation > 255)
+        "version=%u\nenabled=%u\ndesign=%u\naudio=%u\ngreen_animation=%u\nfps_mode=%u",
+        &version, &enabled, &design, &audio, &green_animation, &fps_mode);
+    if ((fields != 5 && fields != 6) || version != SHOTMETER_PLUGIN_API_VERSION ||
+        enabled > 1 || design > 255 || audio > 255 || fps_mode > 2)
         return;
 
+    // v94 has only two meter and two excellent-effect choices. Migrate the old
+    // BOTH value to Fire rather than leaving an unsupported selection active.
+    if (design > 1) design = 0;
+    if (green_animation > 1) green_animation = 0;
     g_plugin_enabled.store(enabled, std::memory_order_release);
     g_selected_design.store(design, std::memory_order_release);
     g_selected_audio.store(audio, std::memory_order_release);
     g_selected_green_animation.store(green_animation, std::memory_order_release);
+    g_fps_mode.store(fps_mode, std::memory_order_release);
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -2778,6 +2949,9 @@ uint32_t shotmeter_plugin_is_customization_open(void) {
 extern "C" __attribute__((visibility("default")))
 int32_t shotmeter_plugin_set_selection(uint32_t category, uint32_t selection_id) {
     if (selection_id > 255) return SHOTMETER_PLUGIN_ERROR_ARGUMENT;
+    if ((category == SHOTMETER_PLUGIN_CATEGORY_DESIGN ||
+         category == SHOTMETER_PLUGIN_CATEGORY_GREEN_ANIMATION) && selection_id > 1U)
+        return SHOTMETER_PLUGIN_ERROR_ARGUMENT;
     switch (category) {
         case SHOTMETER_PLUGIN_CATEGORY_DESIGN:
             g_selected_design.store(selection_id, std::memory_order_release);
@@ -2809,6 +2983,21 @@ int32_t shotmeter_plugin_get_selection(uint32_t category) {
         default:
             return SHOTMETER_PLUGIN_ERROR_ARGUMENT;
     }
+}
+
+extern "C" __attribute__((visibility("default")))
+int32_t shotmeter_plugin_set_fps_mode(uint32_t mode) {
+    if (mode > 2U) return SHOTMETER_PLUGIN_ERROR_ARGUMENT;
+    g_fps_mode.store(mode, std::memory_order_release);
+    g_plugin_settings_modified.store(1, std::memory_order_release);
+    return save_plugin_settings();
+}
+
+extern "C" __attribute__((visibility("default")))
+int32_t shotmeter_plugin_get_fps_mode(uint32_t *out_mode) {
+    if (!out_mode) return SHOTMETER_PLUGIN_INVALID_ARGUMENT;
+    *out_mode = g_fps_mode.load(std::memory_order_acquire);
+    return SHOTMETER_PLUGIN_OK;
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -2954,6 +3143,7 @@ static jint initialize_agent(void) {
         g_get_distance = reinterpret_cast<DistanceFn>(g_distance_address);
         g_translate_grade = reinterpret_cast<GradeFn>(g_grade_address);
         const bool view_ok = derive_saved_view();
+        if (g_game_base != 0U) (void)install_target_framerate_hook();
         if (g_do_draw_address && g_get_head && g_project && view_ok) {
             void *original = nullptr;
             g_do_draw_code = DobbyHook(g_do_draw_address, (void *)&do_draw_proxy, &original);
