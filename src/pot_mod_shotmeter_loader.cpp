@@ -84,15 +84,10 @@ extern "C" int32_t PotMod_Shotmeter_SetEnabled(uint32_t enabled) {
             ? disable_status : close_status;
     }
 
-    const int32_t enable_status = g_plugin_api.set_enabled(1U);
-    if (enable_status != SHOTMETER_PLUGIN_OK) return enable_status;
-
-    const int32_t open_status = g_plugin_api.open_customization();
-    if (open_status != SHOTMETER_PLUGIN_OK) {
-        (void)g_plugin_api.set_enabled(0U);
-        return open_status;
-    }
-    return SHOTMETER_PLUGIN_OK;
+    // Enabling is intentionally independent from customization visibility.
+    // The native SHOTMETER middle-value tap opens the GUI; the right/left
+    // arrows only control ON/OFF.
+    return g_plugin_api.set_enabled(1U);
 }
 
 extern "C" int32_t PotMod_Shotmeter_OpenCustomization(void) {
