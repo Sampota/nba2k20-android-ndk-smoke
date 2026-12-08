@@ -606,7 +606,10 @@ static void options_toggle_cell_mouse_primary_proxy(
     void *cell, void *process, float x, float y, bool primary) {
     const OptionsToggleCellMousePrimaryFn original =
         g_original_options_toggle_cell_mouse_primary;
-    if (cell && process && primary && shotmeter_toggle_row_matches(cell) &&
+    // The final bool is a focus/selection hint in the stock cell path, not
+    // an indication that the tap was on an arrow. The row CRC plus arrow
+    // rectangles identify the requested middle-value activation.
+    if (cell && process && shotmeter_toggle_row_matches(cell) &&
         !toggle_arrow_hit(cell, x, y)) {
         const int32_t status = shotmeter_plugin_open_customization();
         if (status == SHOTMETER_PLUGIN_OK) {
