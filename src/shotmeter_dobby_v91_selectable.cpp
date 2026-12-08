@@ -43,6 +43,7 @@ extern "C" void SwordMeter_Set(float fill01);
 extern "C" void SwordMeter_SetVisible(bool visible);
 extern "C" void SwordMeter_SetPerfectEffectEnabled(bool enabled);
 extern "C" void CrownAnimation_SetEnabled(bool enabled);
+extern "C" int32_t shotmeter_plugin_open_customization(void);
 
 
 // v67 CI output-path verification was corrected in the companion workflow.
@@ -82,6 +83,9 @@ static const char kBalancedDiceSymbol[] = "_Z30PHY_LaunchShotBalancedDiceRollP8A
 static const char kGetLocationSymbol[] = "_ZNK8AI_ACTOR11GetLocationEPDv4_f";
 static const char kDistanceSymbol[] = "_Z32MTH_GetDistanceFromPointToBasketPKDv4_f";
 static const char kGradeSymbol[] = "_Z40JumpshotFeedback_TranslatePercentToGradeff";
+static const char kOptionsToggleCellMousePrimarySymbol[] =
+    "_ZN19OPTIONS_TOGGLE_CELL12MousePrimaryEP16PROCESS_INSTANCEff5_bool";
+static constexpr uintptr_t kShotmeterRowNameCrc = 0x1D85C637U;
 static constexpr uintptr_t kTargetFramerateGetOffset = 0x01510A74ULL;
 
 using DoDrawFn = void (*)(void *, void *);
@@ -96,6 +100,7 @@ using GetLocationFn = void (*)(const void *, float *);
 using DistanceFn = float (*)(const float *);
 using GradeFn = int32_t (*)(float, float);
 using TargetFramerateGetFn = int32_t (*)(void);
+using OptionsToggleCellMousePrimaryFn = void (*)(void *, void *, float, float, bool);
 
 static void *g_game = nullptr;
 static const char *g_game_name = "not-found";
@@ -136,6 +141,10 @@ static GetLocationFn g_get_location = nullptr;
 static DistanceFn g_get_distance = nullptr;
 static GradeFn g_translate_grade = nullptr;
 static TargetFramerateGetFn g_original_target_framerate_get = nullptr;
+static void *g_options_toggle_cell_mouse_primary_address = nullptr;
+static OptionsToggleCellMousePrimaryFn g_original_options_toggle_cell_mouse_primary = nullptr;
+static int g_options_toggle_cell_mouse_primary_hook_code = -999;
+static std::atomic<uint32_t> g_shotmeter_middle_value_taps{0};
 static int g_fps_hook_code = -999;
 static std::atomic<uint32_t> g_fps_hook_calls{0};
 static int g_probability_hook_code = -999;
@@ -549,6 +558,91 @@ static bool install_target_framerate_hook(void) {
     }
     LOGI("TargetFramerate_Get hook installed at %p; stock mode remains pass-through",
          reinterpret_cast<void *>(g_game_base + kTargetFramerateGetOffset));
+    return true;
+}
+
+// The native toggle cell stores its OPTIONS_ROW pointer at +0x10. OPTIONS_ROW
+// stores its MENU_OPTION_ITEM pointer at +0x00; the item name CRC is at +0x04.
+// We only intercept the custom SHOTMETER row. Arrow hit rectangles keep their
+// stock increment/decrement behavior; a tap on the value between the arrows
+// opens the plugin-owned GUI without changing ON/OFF state.
+static bool shotmeter_toggle_row_matches(const void *cell) {
+    if (!cell) return false;
+    uintptr_t row = 0;
+    memcpy(&row, static_cast<const uint8_t *>(cell) + 0x10U, sizeof(row));
+    if (!row) return false;
+    uintptr_t item = 0;
+    memcpy(&item, reinterpret_cast<const void *>(row), sizeof(item));
+    if (!item) return false;
+    uint32_t name_crc = 0;
+    memcpy(&name_crc, reinterpret_cast<const void *>(item + 0x04U), sizeof(name_crc));
+    return name_crc == static_cast<uint32_t>(kShotmeterRowNameCrc);
+}
+
+static bool toggle_arrow_hit(const void *cell, float x, float y) {
+    if (!cell || !std::isfinite(x) || !std::isfinite(y)) return false;
+    const uint8_t *p = static_cast<const uint8_t *>(cell);
+    float left_x0 = 0.0f, left_y0 = 0.0f, left_x1 = 0.0f, left_y1 = 0.0f;
+    float right_x0 = 0.0f, right_y0 = 0.0f, right_x1 = 0.0f, right_y1 = 0.0f;
+    memcpy(&left_x0, p + 0x30U, sizeof(float));
+    memcpy(&left_y0, p + 0x34U, sizeof(float));
+    memcpy(&left_x1, p + 0x40U, sizeof(float));
+    memcpy(&left_y1, p + 0x44U, sizeof(float));
+    memcpy(&right_x0, p + 0x50U, sizeof(float));
+    memcpy(&right_y0, p + 0x54U, sizeof(float));
+    memcpy(&right_x1, p + 0x60U, sizeof(float));
+    memcpy(&right_y1, p + 0x64U, sizeof(float));
+    const auto inside = [x, y](float x0, float y0, float x1, float y1) {
+        return std::isfinite(x0) && std::isfinite(y0) &&
+               std::isfinite(x1) && std::isfinite(y1) &&
+               x0 < x1 && y0 < y1 &&
+               x >= x0 && x <= x1 && y >= y0 && y <= y1;
+    };
+    return inside(left_x0, left_y0, left_x1, left_y1) ||
+           inside(right_x0, right_y0, right_x1, right_y1);
+}
+
+static void options_toggle_cell_mouse_primary_proxy(
+    void *cell, void *process, float x, float y, bool primary) {
+    const OptionsToggleCellMousePrimaryFn original =
+        g_original_options_toggle_cell_mouse_primary;
+    if (cell && process && primary && shotmeter_toggle_row_matches(cell) &&
+        !toggle_arrow_hit(cell, x, y)) {
+        const int32_t status = shotmeter_plugin_open_customization();
+        if (status == SHOTMETER_PLUGIN_OK) {
+            const uint32_t count =
+                g_shotmeter_middle_value_taps.fetch_add(1U, std::memory_order_relaxed) + 1U;
+            if (count == 1U || (count % 100U) == 0U)
+                LOGI("SHOTMETER middle-value tap opened customization; count=%u", count);
+            return;
+        }
+        LOGE("SHOTMETER middle-value tap could not open customization: %d", status);
+    }
+    if (original) original(cell, process, x, y, primary);
+}
+
+static bool install_shotmeter_middle_value_hook(void) {
+    g_options_toggle_cell_mouse_primary_address =
+        resolve(g_game, kOptionsToggleCellMousePrimarySymbol);
+    if (!g_options_toggle_cell_mouse_primary_address) {
+        g_options_toggle_cell_mouse_primary_hook_code = -1009;
+        return false;
+    }
+    void *original = nullptr;
+    g_options_toggle_cell_mouse_primary_hook_code = DobbyHook(
+        g_options_toggle_cell_mouse_primary_address,
+        reinterpret_cast<void *>(&options_toggle_cell_mouse_primary_proxy),
+        &original);
+    g_original_options_toggle_cell_mouse_primary =
+        reinterpret_cast<OptionsToggleCellMousePrimaryFn>(original);
+    if (g_options_toggle_cell_mouse_primary_hook_code != 0 ||
+        !g_original_options_toggle_cell_mouse_primary) {
+        LOGE("SHOTMETER middle-value menu hook failed: code=%d original=%p",
+             g_options_toggle_cell_mouse_primary_hook_code, original);
+        return false;
+    }
+    LOGI("SHOTMETER middle-value tap hook installed at %p",
+         g_options_toggle_cell_mouse_primary_address);
     return true;
 }
 
@@ -3141,6 +3235,7 @@ static jint initialize_agent(void) {
         g_swap_address = resolve(g_game, kSwapSymbol);
         g_push_touch_event_address = resolve(g_game, "_ZN14VCTOUCH_DEVICE9PushEventE17VCTOUCHEVENT_TYPEiffi");
         g_release_event_address = resolve(g_game, kReleaseEventSymbol);
+        (void)install_shotmeter_middle_value_hook();
         g_balanced_dice_address = resolve(g_game, kBalancedDiceSymbol);
         g_get_location_address = resolve(g_game, kGetLocationSymbol);
         g_distance_address = resolve(g_game, kDistanceSymbol);
