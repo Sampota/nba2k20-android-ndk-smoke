@@ -84,6 +84,7 @@ static std::atomic<uint32_t> g_localization_install_state{0};
 // Drawing the menu must be read-only and must never trigger a dlopen/API retry.
 static std::atomic<uint32_t> g_shotmeter_enabled_cache{0};
 static std::atomic<uint32_t> g_shotmeter_on_requested{0};
+static std::atomic<uint32_t> g_shotmeter_open_requested{0};
 static std::atomic<uint32_t> g_fps_mode_cache{0};
 static std::atomic<uint32_t> g_fps_mode_pending{0};
 static std::atomic<uint32_t> g_plugin_ready_worker_started{0};
@@ -112,6 +113,19 @@ static void *pot_mod_plugin_ready_worker(void *) {
                 persistedFpsMode <= 2U &&
                 g_fps_mode_pending.load(std::memory_order_acquire) == 0U) {
                 g_fps_mode_cache.store(persistedFpsMode, std::memory_order_release);
+            }
+            if (g_shotmeter_open_requested.exchange(0U, std::memory_order_acq_rel) != 0U) {
+                if (g_shotmeter_enabled_cache.load(std::memory_order_acquire) != 0U) {
+                    const int32_t open_status = PotMod_Shotmeter_OpenCustomization();
+                    if (open_status != SHOTMETER_PLUGIN_OK) {
+                        POT_LOGE("Deferred SHOTMETER customization open failed after bootstrap: %d",
+                                 open_status);
+                    } else {
+                        POT_LOGI("Deferred SHOTMETER customization screen opened after bootstrap");
+                    }
+                } else {
+                    POT_LOGI("Deferred SHOTMETER customization open skipped because the meter is OFF");
+                }
             }
             if (g_fps_mode_pending.exchange(0U, std::memory_order_acq_rel) != 0U) {
                 const uint32_t requestedMode =
@@ -273,25 +287,46 @@ static bool pot_mod_toggle_get_enabled(void) {
 }
 
 static bool pot_mod_toggle_increment(void) {
-    if (pot_mod_toggle_get_enabled()) return true;
-    const int32_t status = PotMod_Shotmeter_SetEnabled(1U);
-    if (status == SHOTMETER_PLUGIN_OK)
-        g_shotmeter_enabled_cache.store(1U, std::memory_order_release);
-    POT_LOGI("SHOTMETER ON request status=%d", status);
-    if (status == SHOTMETER_PLUGIN_NOT_READY) {
-        g_shotmeter_on_requested.store(1U, std::memory_order_release);
-        POT_LOGI("SHOTMETER ON queued until plugin bootstrap completes");
+    // The stock toggle's primary activation dispatches through its increment
+    // callback. Enable the meter if needed, then open its plugin-owned GUI.
+    // Left/decrement remains the independent OFF control.
+    if (!pot_mod_toggle_get_enabled()) {
+        const int32_t enable_status = PotMod_Shotmeter_SetEnabled(1U);
+        if (enable_status == SHOTMETER_PLUGIN_OK) {
+            g_shotmeter_enabled_cache.store(1U, std::memory_order_release);
+        } else if (enable_status == SHOTMETER_PLUGIN_NOT_READY) {
+            g_shotmeter_on_requested.store(1U, std::memory_order_release);
+            g_shotmeter_open_requested.store(1U, std::memory_order_release);
+            POT_LOGI("SHOTMETER ON and GUI open queued until plugin bootstrap completes");
+            return true;
+        } else {
+            POT_LOGE("SHOTMETER ON request failed: %d", enable_status);
+            return false;
+        }
+    }
+
+    const int32_t open_status = PotMod_Shotmeter_OpenCustomization();
+    if (open_status == SHOTMETER_PLUGIN_OK) {
+        POT_LOGI("SHOTMETER customization screen opened from native toggle activation");
         return true;
     }
-    return status == SHOTMETER_PLUGIN_OK;
+    if (open_status == SHOTMETER_PLUGIN_NOT_READY) {
+        g_shotmeter_open_requested.store(1U, std::memory_order_release);
+        POT_LOGI("SHOTMETER GUI open queued until plugin bootstrap completes");
+        return true;
+    }
+    POT_LOGE("SHOTMETER GUI open request failed: %d", open_status);
+    return false;
 }
 
 static bool pot_mod_toggle_decrement(void) {
     if (!pot_mod_toggle_get_enabled()) {
         g_shotmeter_on_requested.store(0U, std::memory_order_release);
+        g_shotmeter_open_requested.store(0U, std::memory_order_release);
         return true;
     }
     g_shotmeter_on_requested.store(0U, std::memory_order_release);
+    g_shotmeter_open_requested.store(0U, std::memory_order_release);
     const int32_t status = PotMod_Shotmeter_SetEnabled(0U);
     if (status == SHOTMETER_PLUGIN_OK)
         g_shotmeter_enabled_cache.store(0U, std::memory_order_release);
