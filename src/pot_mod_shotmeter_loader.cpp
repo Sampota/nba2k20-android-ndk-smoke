@@ -100,3 +100,30 @@ extern "C" int32_t PotMod_Shotmeter_OpenCustomization(void) {
     if (status != SHOTMETER_PLUGIN_OK) return status;
     return g_plugin_api.open_customization();
 }
+
+using SetFpsModeFn = int32_t (*)(uint32_t);
+using GetFpsModeFn = int32_t (*)(uint32_t *);
+
+extern "C" int32_t PotMod_Shotmeter_SetFPSMode(uint32_t mode) {
+    if (mode > 2U) return SHOTMETER_PLUGIN_INVALID_ARGUMENT;
+    const int32_t status = EnsureShotmeterPlugin();
+    if (status != SHOTMETER_PLUGIN_OK) return status;
+    dlerror();
+    void *symbol = dlsym(g_plugin_handle, "shotmeter_plugin_set_fps_mode");
+    const char *error = dlerror();
+    if (error != nullptr || symbol == nullptr)
+        return SHOTMETER_PLUGIN_UNSUPPORTED_ABI;
+    return reinterpret_cast<SetFpsModeFn>(symbol)(mode);
+}
+
+extern "C" int32_t PotMod_Shotmeter_GetFPSMode(uint32_t *out_mode) {
+    if (out_mode == nullptr) return SHOTMETER_PLUGIN_INVALID_ARGUMENT;
+    const int32_t status = EnsureShotmeterPlugin();
+    if (status != SHOTMETER_PLUGIN_OK) return status;
+    dlerror();
+    void *symbol = dlsym(g_plugin_handle, "shotmeter_plugin_get_fps_mode");
+    const char *error = dlerror();
+    if (error != nullptr || symbol == nullptr)
+        return SHOTMETER_PLUGIN_UNSUPPORTED_ABI;
+    return reinterpret_cast<GetFpsModeFn>(symbol)(out_mode);
+}
