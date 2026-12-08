@@ -41,6 +41,10 @@ static constexpr uint32_t kVideoSettingsSubitemNameCrc = 0x3BF5F1CAU;
 static constexpr uintptr_t kVideoSettingsSubitemSetupOffset = 0x199FAD0ULL;
 static constexpr uint32_t kPotModPageNameCrc = 0x53048095U;  // CRC32("POT MOD")
 static constexpr uint32_t kShotmeterRowNameCrc = 0x1D85C637U; // CRC32("SHOTMETER")
+static constexpr uint32_t kFpsUnlockRowNameCrc = 0x3DB64594U;  // CRC32("FPS UNLOCK")
+static constexpr uint32_t kFpsDefaultValueCrc = 0xDC1BFEC5U;   // CRC32("DEFAULT")
+static constexpr uint32_t kFps60ValueCrc = 0x5E3CFEC3U;        // CRC32("60 FPS")
+static constexpr uint32_t kFps90ValueCrc = 0xAF6A4C16U;        // CRC32("90 FPS")
 
 // Native dynamic-localization entries let the stock menu draw our two labels
 // through its normal CRC lookup without editing the game's language tables.
@@ -65,15 +69,23 @@ static std::atomic<uint32_t> g_menu_install_state{0};
 static uint8_t *g_pot_mod_page_descriptor = nullptr;
 static uint8_t *g_pot_mod_page_rows = nullptr;
 static uint8_t *g_pot_mod_toggle_interface = nullptr;
+static uint8_t *g_pot_mod_fps_toggle_interface = nullptr;
 alignas(16) static uint8_t g_pot_mod_localize_object[kDynamicLocalizeObjectBytes]{};
 alignas(16) static uint8_t g_shotmeter_localize_object[kDynamicLocalizeObjectBytes]{};
+alignas(16) static uint8_t g_fps_localize_object[kDynamicLocalizeObjectBytes]{};
 static_assert(sizeof(char16_t) == 2U, "The game localization API requires 16-bit UTF-16 code units");
 static const char16_t g_pot_mod_localize_text[] = u"POT MOD";
 static const char16_t g_shotmeter_localize_text[] = u"SHOTMETER";
+static const char16_t g_fps_unlock_localize_text[] = u"FPS UNLOCK";
+static const char16_t g_fps_default_localize_text[] = u"DEFAULT";
+static const char16_t g_fps_60_localize_text[] = u"60 FPS";
+static const char16_t g_fps_90_localize_text[] = u"90 FPS";
 static std::atomic<uint32_t> g_localization_install_state{0};
 // Drawing the menu must be read-only and must never trigger a dlopen/API retry.
 static std::atomic<uint32_t> g_shotmeter_enabled_cache{0};
 static std::atomic<uint32_t> g_shotmeter_on_requested{0};
+static std::atomic<uint32_t> g_fps_mode_cache{0};
+static std::atomic<uint32_t> g_fps_mode_pending{0};
 static std::atomic<uint32_t> g_plugin_ready_worker_started{0};
 
 static void *pot_mod_plugin_ready_worker(void *) {
@@ -95,6 +107,25 @@ static void *pot_mod_plugin_ready_worker(void *) {
             if (PotMod_Shotmeter_GetEnabled(&enabled) == SHOTMETER_PLUGIN_OK)
                 g_shotmeter_enabled_cache.store(enabled != 0U ? 1U : 0U,
                                                 std::memory_order_release);
+            uint32_t persistedFpsMode = 0U;
+            if (PotMod_Shotmeter_GetFPSMode(&persistedFpsMode) == SHOTMETER_PLUGIN_OK &&
+                persistedFpsMode <= 2U &&
+                g_fps_mode_pending.load(std::memory_order_acquire) == 0U) {
+                g_fps_mode_cache.store(persistedFpsMode, std::memory_order_release);
+            }
+            if (g_fps_mode_pending.exchange(0U, std::memory_order_acq_rel) != 0U) {
+                const uint32_t requestedMode =
+                    g_fps_mode_cache.load(std::memory_order_acquire);
+                const int32_t fpsStatus = PotMod_Shotmeter_SetFPSMode(requestedMode);
+                if (fpsStatus != SHOTMETER_PLUGIN_OK) {
+                    g_fps_mode_pending.store(1U, std::memory_order_release);
+                    POT_LOGE("Deferred FPS mode %u failed after plugin bootstrap: %d",
+                             requestedMode, fpsStatus);
+                } else {
+                    POT_LOGI("Deferred FPS mode %u applied after plugin bootstrap",
+                             requestedMode);
+                }
+            }
             POT_LOGI("Shotmeter plugin ready after %u checks; enabled=%u", attempt,
                      g_shotmeter_enabled_cache.load(std::memory_order_acquire));
             return nullptr;
@@ -157,8 +188,18 @@ static bool install_native_dynamic_localization(void) {
         return false;
     }
 
+    construct(g_fps_localize_object);
+    register_object(g_fps_localize_object);
+    if (!add_text(g_fps_localize_object, kFpsUnlockRowNameCrc, g_fps_unlock_localize_text) ||
+        !add_text(g_fps_localize_object, kFpsDefaultValueCrc, g_fps_default_localize_text) ||
+        !add_text(g_fps_localize_object, kFps60ValueCrc, g_fps_60_localize_text) ||
+        !add_text(g_fps_localize_object, kFps90ValueCrc, g_fps_90_localize_text)) {
+        g_localization_install_state.store(3U, std::memory_order_release);
+        return false;
+    }
+
     g_localization_install_state.store(2U, std::memory_order_release);
-    POT_LOGI("Registered native POT MOD and SHOTMETER localization strings");
+    POT_LOGI("Registered native POT MOD, SHOTMETER, and FPS UNLOCK localization strings");
     return true;
 }
 
@@ -273,9 +314,59 @@ static void pot_mod_toggle_draw_value(GAMETEXT *game_text) {
     draw_text(game_text, string_crc, &empty_args);
 }
 
+static bool pot_mod_fps_set_mode(uint32_t mode) {
+    if (mode > 2U) return false;
+    g_fps_mode_cache.store(mode, std::memory_order_release);
+    const int32_t status = PotMod_Shotmeter_SetFPSMode(mode);
+    if (status == SHOTMETER_PLUGIN_OK) {
+        g_fps_mode_pending.store(0U, std::memory_order_release);
+        POT_LOGI("FPS UNLOCK mode selected: %u", mode);
+        return true;
+    }
+    if (status == SHOTMETER_PLUGIN_NOT_READY) {
+        g_fps_mode_pending.store(1U, std::memory_order_release);
+        POT_LOGI("FPS UNLOCK mode %u queued until plugin bootstrap completes", mode);
+        return true;
+    }
+    POT_LOGE("FPS UNLOCK mode %u request failed: %d", mode, status);
+    return false;
+}
+
+static uint32_t pot_mod_fps_current_mode(void) {
+    uint32_t current = g_fps_mode_cache.load(std::memory_order_acquire);
+    uint32_t pluginMode = current;
+    if (PotMod_Shotmeter_GetFPSMode(&pluginMode) == SHOTMETER_PLUGIN_OK &&
+        pluginMode <= 2U && g_fps_mode_pending.load(std::memory_order_acquire) == 0U) {
+        current = pluginMode;
+        g_fps_mode_cache.store(current, std::memory_order_release);
+    }
+    return current <= 2U ? current : 0U;
+}
+
+static bool pot_mod_fps_increment(void) {
+    const uint32_t next = (pot_mod_fps_current_mode() + 1U) % 3U;
+    return pot_mod_fps_set_mode(next);
+}
+
+static bool pot_mod_fps_decrement(void) {
+    const uint32_t current = pot_mod_fps_current_mode();
+    return pot_mod_fps_set_mode(current == 0U ? 2U : current - 1U);
+}
+
+static void pot_mod_fps_draw_value(GAMETEXT *game_text) {
+    if (!game_text || g_game_base == 0) return;
+    const uint32_t mode = g_fps_mode_cache.load(std::memory_order_acquire);
+    const uint32_t string_crc = mode == 1U ? kFps60ValueCrc :
+                                mode == 2U ? kFps90ValueCrc : kFpsDefaultValueCrc;
+    const auto draw_text = reinterpret_cast<NativeTextDrawFn>(
+        g_game_base + kVcTextDrawPltOffset);
+    uint64_t empty_args = 0;
+    draw_text(game_text, string_crc, &empty_args);
+}
+
 static bool build_native_pot_mod_page(void) {
     if (g_pot_mod_page_descriptor && g_pot_mod_page_rows &&
-        g_pot_mod_toggle_interface)
+        g_pot_mod_toggle_interface && g_pot_mod_fps_toggle_interface)
         return true;
     if (!g_game_base) return false;
 
@@ -287,12 +378,14 @@ static bool build_native_pot_mod_page(void) {
     auto *page_descriptor = static_cast<uint8_t *>(
         calloc(1U, kMenuDescriptorBytes));
     auto *page_rows = static_cast<uint8_t *>(
-        calloc(1U, kOptionRowBytes));
+        calloc(1U, 2U * kOptionRowBytes));
     auto *toggle_interface = static_cast<uint8_t *>(calloc(1U, 0x48U));
-    if (!page_descriptor || !page_rows || !toggle_interface) {
+    auto *fps_toggle_interface = static_cast<uint8_t *>(calloc(1U, 0x48U));
+    if (!page_descriptor || !page_rows || !toggle_interface || !fps_toggle_interface) {
         free(page_descriptor);
         free(page_rows);
         free(toggle_interface);
+        free(fps_toggle_interface);
         POT_LOGE("Cannot allocate POT MOD page objects");
         return false;
     }
@@ -302,6 +395,7 @@ static bool build_native_pot_mod_page(void) {
     // v91 deliberately does not alter it until the exact title field is verified.
     memcpy(page_descriptor, page_template, kMenuDescriptorBytes);
     memcpy(page_rows, row_template, kOptionRowBytes);
+    memcpy(page_rows + kOptionRowBytes, row_template, kOptionRowBytes);
 
     const auto toggle_ctor = reinterpret_cast<NativeToggleCtorFn>(
         g_game_base + kToggleInterfaceConstructorOffset);
@@ -313,18 +407,29 @@ static bool build_native_pot_mod_page(void) {
                 &pot_mod_toggle_decrement,
                 &pot_mod_toggle_draw_value,
                 0U);
+    toggle_ctor(fps_toggle_interface,
+                &pot_mod_fps_increment,
+                &pot_mod_fps_decrement,
+                &pot_mod_fps_draw_value,
+                0U);
 
     const uint32_t row_type = 1U;
     const uint32_t zero_crc = 0U;
+    uint8_t *fps_row = page_rows + kOptionRowBytes;
     memcpy(page_rows + 0x00, &row_type, sizeof(row_type));
     memcpy(page_rows + 0x04, &kShotmeterRowNameCrc,
            sizeof(kShotmeterRowNameCrc));
     memcpy(page_rows + 0x08, &zero_crc, sizeof(zero_crc));
     memcpy(page_rows + 0x10, &toggle_interface, sizeof(toggle_interface));
 
+    memcpy(fps_row + 0x00, &row_type, sizeof(row_type));
+    memcpy(fps_row + 0x04, &kFpsUnlockRowNameCrc, sizeof(kFpsUnlockRowNameCrc));
+    memcpy(fps_row + 0x08, &zero_crc, sizeof(zero_crc));
+    memcpy(fps_row + 0x10, &fps_toggle_interface, sizeof(fps_toggle_interface));
+
     memcpy(page_descriptor + 0x60, &page_rows, sizeof(page_rows));
-    const uint32_t one_row = 1U;
-    memcpy(page_descriptor + 0xB4, &one_row, sizeof(one_row));
+    const uint32_t two_rows = 2U;
+    memcpy(page_descriptor + 0xB4, &two_rows, sizeof(two_rows));
 
     // Preserve the copied page identity/header fields. The native submenu
     // selector obtains the visible next-page name from the child record and
@@ -335,7 +440,8 @@ static bool build_native_pot_mod_page(void) {
     g_pot_mod_page_descriptor = page_descriptor;
     g_pot_mod_page_rows = page_rows;
     g_pot_mod_toggle_interface = toggle_interface;
-    POT_LOGI("Built native one-row POT MOD page");
+    g_pot_mod_fps_toggle_interface = fps_toggle_interface;
+    POT_LOGI("Built two-row POT MOD page: SHOTMETER and FPS UNLOCK");
     return true;
 }
 
