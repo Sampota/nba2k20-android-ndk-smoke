@@ -2,9 +2,9 @@ name: POT MOD in-place main ELF injection objects
 
 on:
   push:
-    branches: [pot-mod-plugin-api-v1]
+    branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev]
   pull_request:
-    branches: [pot-mod-plugin-api-v1]
+    branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev]
   workflow_dispatch:
 
 jobs:
@@ -57,7 +57,7 @@ jobs:
       - name: Build main-host objects and separate shotmeter plugin
         run: |
           cmake --build build-android --config Release --parallel 2 \
-            --target pot_mod_main_host_inject_objects shotmeter_dobby_v91_selectable_agent shotmeter_dobby_v92_touch_gui_agent shotmeter_dobby_v93_gui_nav_safety_agent
+            --target pot_mod_main_host_inject_objects shotmeter_dobby_v91_selectable_agent shotmeter_dobby_v92_touch_gui_agent shotmeter_dobby_v93_gui_nav_safety_agent shotmeter_dobby_v94_selectable_fps_agent
 
       - name: Inspect host objects and plugin ABI
         shell: bash
@@ -80,9 +80,11 @@ jobs:
           PLUGIN="build-android/libshotmeter-v91.so"
           PLUGIN_V92="build-android/libshotmeter-v92.so"
           PLUGIN_V93="build-android/libshotmeter-v93.so"
+          PLUGIN_V94="build-android/libshotmeter-v94.so"
           test -s "$PLUGIN"
           test -s "$PLUGIN_V92"
           test -s "$PLUGIN_V93"
+          test -s "$PLUGIN_V94"
           echo "Shotmeter v92 plugin ELF header:"
           readelf -h "$PLUGIN_V92" | grep -E "Class:|Machine:"
           readelf -h "$PLUGIN_V92" | grep -q "Machine:.*AArch64"
@@ -101,11 +103,21 @@ jobs:
           readelf --dyn-syms --wide "$PLUGIN_V93" | grep -F "Shotmeter_GetApi"
           strings "$PLUGIN_V93" | grep -F "ShotmeterDobbyV93"
           readelf -d "$PLUGIN_V93"
+          echo "Shotmeter v94 plugin ELF validation:"
+          readelf -h "$PLUGIN_V94" | grep -E "Class:|Machine:"
+          readelf -h "$PLUGIN_V94" | grep -q "Machine:.*AArch64"
+          readelf -d "$PLUGIN_V94" | grep -F "Library soname: [libshotmeter.so]"
+          readelf --dyn-syms --wide "$PLUGIN_V94" | grep -F "Shotmeter_GetApi"
+          readelf --dyn-syms --wide "$PLUGIN_V94" | grep -F "shotmeter_plugin_set_fps_mode"
+          readelf --dyn-syms --wide "$PLUGIN_V94" | grep -F "shotmeter_plugin_get_fps_mode"
+          strings "$PLUGIN_V94" | grep -F "ShotmeterDobbyV94"
+          strings "$PLUGIN_V94" | grep -F "TargetFramerate_Get"
+          readelf -d "$PLUGIN_V94"
 
       - name: Upload in-place injection inputs
         uses: actions/upload-artifact@v4
         with:
-          name: pot-mod-v93-injection-inputs-arm64
+          name: pot-mod-v94-injection-inputs-arm64
           path: |
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_native_menu_host.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_shotmeter_loader.cpp.o
@@ -113,5 +125,6 @@ jobs:
             build-android/libshotmeter-v91.so
             build-android/libshotmeter-v92.so
             build-android/libshotmeter-v93.so
+            build-android/libshotmeter-v94.so
             tools/inject_pot_mod_into_main_elf.py
           if-no-files-found: error
