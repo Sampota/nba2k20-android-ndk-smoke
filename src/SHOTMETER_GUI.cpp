@@ -26,6 +26,7 @@
 #include <stdint.h>
 #include <time.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <atomic>
 #include <vector>
 #include "shotmeter_plugin_api.h"
@@ -50,10 +51,10 @@ static const float TAB_GAP        = 2.0f;
 
 static const float SQ_GAP   = 8.0f;
 static const float SQ_SIZE  = 132.0f;
-static const float SQ_PAD_X = 14.0f;
+static const float SQ_PAD_X = 84.0f;
 static const float SQ_PAD_Y = 22.0f;
 
-static const float CLOSE_W   = 22.0f;
+static const float CLOSE_W   = 50.0f;
 static const float CLOSE_H   = 20.0f;
 static const float CLOSE_PAD = 4.0f;
 
@@ -403,6 +404,8 @@ static struct {
     int hoverClose = 0;
 } UI;
 
+static std::atomic<bool> g_fpsDiagnosticEnabled{false};
+static std::atomic<uint32_t> g_fpsDiagnosticValue{0};
 static pthread_mutex_t g_shotgui_mutex = PTHREAD_MUTEX_INITIALIZER;
 static std::atomic<uint32_t> g_shotgui_render_count{0};
 static std::atomic<int32_t> g_shotgui_render_status{0};
@@ -1047,7 +1050,7 @@ static void drawGUI() {
     // Squares (only tabs 0 and 2)
     bool showSquares = (UI.tab == 0 || UI.tab == 2);
     if (showSquares) {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 2; i++) {
             float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
             float sy = TITLE_H + TABS_H + SQ_PAD_Y;
             bool sel = (UI.square[UI.tab] == i);
@@ -1072,8 +1075,9 @@ static void drawGUI() {
     // Title
     addTextCenteredXY(PANEL_W * 0.5f, TITLE_H * 0.5f, 2.5f, C_TEXT, "SHOTMETER");
 
-    // Close X
-    addTextCenteredXY(PANEL_W - CLOSE_PAD - CLOSE_W * 0.5f, CLOSE_PAD + CLOSE_H * 0.5f, 2.0f, C_TEXT, "X");
+    // Clearly labeled close control.
+    addTextCenteredXY(PANEL_W - CLOSE_PAD - CLOSE_W * 0.5f,
+                      CLOSE_PAD + CLOSE_H * 0.5f, 1.4f, C_TEXT, "CLOSE");
 
     // Tabs
     const char* tabLabels[3] = {"METER DESIGN", "GREEN SFX", "GREEN FX"};
@@ -1087,11 +1091,10 @@ static void drawGUI() {
 
     // Square numbers and tags
     if (showSquares) {
-        const char* tags[3] = {"CLASSIC", "SWORD", "SOON"};
-        const bool swordDesign = (UI.square[0] == 1);
-        const char* fxTags[3] = {swordDesign ? "GLOW" : "FLAME", "CROWN", "BOTH"};
-        const char* nums[3] = {"01", "02", "03"};
-        for (int i = 1; i < 3; i++) {   // slot 0 has no number/label
+        const char* tags[2] = {"HORN", "SWORD"};
+        const char* fxTags[2] = {"FIRE", "CROWN"};
+        const char* nums[2] = {"01", "02"};
+        for (int i = 1; i < 2; i++) {   // slot 0 contains the animated preview
             float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
             float sy = TITLE_H + TABS_H + SQ_PAD_Y;
             addTextCenteredXY(sx + SQ_SIZE * 0.5f, sy + SQ_SIZE * 0.5f - 12.0f,
@@ -1101,12 +1104,11 @@ static void drawGUI() {
                               1.5f, C_TEXT_TAG, tag);
         }
 
-        // "GREEN FLAME" label on tab 2 slot 0
+        // The first card previews the second tab's selected visual type.
         if (UI.tab == 0 || UI.tab == 2) {
             float sx0 = SQ_PAD_X;
             float sy0 = TITLE_H + TABS_H + SQ_PAD_Y;
-            const char *firstTag = UI.tab == 0 ? "CLASSIC" :
-                (UI.square[0] == 1 ? "GLOW" : "GREEN FLAME");
+            const char *firstTag = UI.tab == 0 ? "HORN" : "FIRE";
             addTextCenteredXY(sx0 + SQ_SIZE * 0.5f, sy0 + SQ_SIZE - 12.0f,
                               1.5f, C_GREEN, firstTag);
         }
@@ -1156,9 +1158,9 @@ static void shotgui_sync_selections_locked() {
     const int32_t design = shotmeter_plugin_get_selection(SHOTMETER_PLUGIN_CATEGORY_DESIGN);
     const int32_t audio = shotmeter_plugin_get_selection(SHOTMETER_PLUGIN_CATEGORY_AUDIO);
     const int32_t green = shotmeter_plugin_get_selection(SHOTMETER_PLUGIN_CATEGORY_GREEN_ANIMATION);
-    UI.square[0] = (design >= 0 && design <= 2) ? design : 0;
+    UI.square[0] = (design >= 0 && design <= 1) ? design : 0;
     UI.square[1] = -1;
-    UI.square[2] = (green >= 0 && green <= 2) ? green : 0;
+    UI.square[2] = (green >= 0 && green <= 1) ? green : 0;
     UI.sfx = (audio >= 0 && audio <= 2) ? audio : 0;
 }
 
@@ -1194,11 +1196,10 @@ static void shotgui_on_tap_locked(float screenX, float screenY) {
     // Design and green-effect choices are persisted by the plugin API.
     if (UI.tab == 0 || UI.tab == 2) {
         float sy = TITLE_H + TABS_H + SQ_PAD_Y;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 2; i++) {
             float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
             if (!hitDesign(dx, dy, sx, sy, SQ_SIZE, SQ_SIZE)) continue;
             if (UI.tab == 0) {
-                if (i > 1) return; // third card is reserved until another meter exists
                 if (shotmeter_plugin_set_selection(SHOTMETER_PLUGIN_CATEGORY_DESIGN,
                                                    static_cast<uint32_t>(i)) != SHOTMETER_PLUGIN_OK)
                     return;
@@ -1299,11 +1300,44 @@ extern "C" uint32_t ShotGUI_GetRenderCount(void) {
     return g_shotgui_render_count.load(std::memory_order_acquire);
 }
 
+extern "C" void ShotGUI_SetFpsDiagnostic(bool enabled, uint32_t fps) {
+    g_fpsDiagnosticValue.store(fps, std::memory_order_release);
+    g_fpsDiagnosticEnabled.store(enabled, std::memory_order_release);
+}
+
+static void drawFpsDiagnosticHud(void) {
+    const float oldPanelPx = G.panelPx, oldPanelPy = G.panelPy, oldScale = G.scale;
+    G.panelPx = 10.0f;
+    G.panelPy = 10.0f;
+    G.scale = 1.0f;
+
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_STENCIL_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    drawRoundRect(0.0f, 0.0f, 100.0f, 34.0f, 5.0f, 5.0f,
+                  C_PANEL, C_GREEN, 1.0f, C(0,0,0,0), 0, 0, 0);
+    G.textVerts.clear();
+    char label[24];
+    snprintf(label, sizeof(label), "FPS %u",
+             g_fpsDiagnosticValue.load(std::memory_order_acquire));
+    addTextCenteredXY(50.0f, 17.0f, 2.0f, C_TEXT, label);
+    flushText();
+
+    G.panelPx = oldPanelPx;
+    G.panelPy = oldPanelPy;
+    G.scale = oldScale;
+}
+
 // Render the supplied GUI through the shotmeter plugin's already-installed
 // eglSwapBuffers hook. No second EGL hook or constructor is installed.
 extern "C" void ShotGUI_Render(EGLDisplay dpy, EGLSurface surf) {
     pthread_mutex_lock(&g_shotgui_mutex);
-    if (!UI.visible) {
+    const bool showFpsDiagnostic =
+        g_fpsDiagnosticEnabled.load(std::memory_order_acquire);
+    if (!UI.visible && !showFpsDiagnostic) {
         g_shotgui_render_status.store(1, std::memory_order_release);
         pthread_mutex_unlock(&g_shotgui_mutex);
         return;
@@ -1382,9 +1416,12 @@ extern "C" void ShotGUI_Render(EGLDisplay dpy, EGLSurface surf) {
         G.lastFrameTime = now;
         if (dt < 0.0f) dt = 0.0f;
         if (dt > 0.05f) dt = 0.05f;
-        stepHorn(dt);
-        stepFlame(dt);
-        drawGUI();
+        if (UI.visible) {
+            stepHorn(dt);
+            stepFlame(dt);
+            drawGUI();
+        }
+        if (showFpsDiagnostic) drawFpsDiagnosticHud();
         g_shotgui_render_count.fetch_add(1, std::memory_order_relaxed);
         g_shotgui_render_status.store(6, std::memory_order_release);
     } else {
