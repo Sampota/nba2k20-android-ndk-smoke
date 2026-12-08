@@ -631,6 +631,19 @@ static bool install_shotmeter_middle_value_hook(void) {
         g_options_toggle_cell_mouse_primary_hook_code = -1009;
         return false;
     }
+    // Match the exact clean-game ARM64 prologue before patching this native
+    // input method. A different game build must fail open, not risk corrupting
+    // an unrelated menu-cell function.
+    static constexpr uint32_t expected[8] = {
+        0xA9BE4FF4U, 0xA9017BFDU, 0x910043FDU, 0xD10043FFU,
+        0xF000B528U, 0xF944B908U, 0xF9400109U, 0xAA0103E8U
+    };
+    if (memcmp(g_options_toggle_cell_mouse_primary_address,
+               expected, sizeof(expected)) != 0) {
+        g_options_toggle_cell_mouse_primary_hook_code = -1010;
+        LOGE("OPTIONS_TOGGLE_CELL::MousePrimary fingerprint mismatch; GUI tap hook disabled");
+        return false;
+    }
     void *original = nullptr;
     g_options_toggle_cell_mouse_primary_hook_code = DobbyHook(
         g_options_toggle_cell_mouse_primary_address,
