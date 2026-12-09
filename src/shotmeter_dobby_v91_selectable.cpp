@@ -2455,6 +2455,7 @@ static uint32_t update_live_fps_counter(void) {
 
 static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
     const uint32_t swapCallNumber = g_swap_proxy_calls.fetch_add(1U, std::memory_order_relaxed) + 1U;
+    (void)swapCallNumber; // also compiled by the v91-v93 diagnostic targets
     const bool customization_open =
         g_customization_open.load(std::memory_order_acquire) != 0 &&
         ShotGUI_IsVisible();
