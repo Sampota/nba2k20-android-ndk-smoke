@@ -468,3 +468,64 @@ The source fixes, ARM64 build, in-place main ELF injection, ELF/SONAME/dependenc
 ### Deliverables
 - Pair archive: `POT_MOD_v95.2_CROWN_GUI_TEXT_FIXES_ARM64_PAIR.zip`
 - Individual replacement files: `libnba2k20_clean_opt_v95.2.so` and `libshotmeter_v95.2.so`
+
+
+## 20. v95.3 Crown glow, GUI font, SFX preview, and release HUD cleanup (2026-12-10)
+
+### User-reported v95.2 observations
+The user tested v95.2 and supplied a gameplay screenshot plus a short screen recording. Text labels were now visible, but the Crown still displayed a square/tinted region, a diagonal streak crossed the animation, and the user disliked the GUI's 5x7 bitmap appearance. The user also requested audio preview when selecting a Green SFX option. The gameplay screenshot additionally showed the release path's v94 diagnostic HUD in the top-left corner.
+
+### Source changes
+- `src/crown_animation.cpp`:
+  - Root cause of the square/tint: front-wall stud and medallion detail layers used `mix(1.0, detailDistance, inWall)`. At gameplay scale the shader antialias width is several design units, so the small positive sentinel still produced nonzero coverage outside the wall mask across the Crown quad.
+  - Added `layerMasked`, which multiplies detail edge and fill coverage by the parent wall coverage; removed all sentinel-distance masks.
+  - Removed the diagonal sweeping `uShine` band and its timing/uniforms.
+  - Added a silhouette-distance-based pulsing green halo and a wider initial flash halo to better match the Green Flame's bright bloom.
+  - Expanded the gameplay viewport to x=-175..175 and y=-160..160 so the halo fade reaches zero before the quad boundary.
+- `src/SHOTMETER_GUI.cpp`:
+  - Replaced the old 5x7 bitmap font with a proportional, antialiased Arimo Bold atlas. Arimo has Arial-compatible metrics, but it is not the proprietary Microsoft Arial font.
+  - The atlas is generated during CI and embedded in the existing plugin. The generator is `tools/generate_arimo_font_atlas.py`; the font is not shipped as a separate runtime dependency.
+  - Retained the pixel-to-clip conversion and linear atlas sampling from the prior text fix.
+  - Added a tap callback for the implemented Green Giant row to request an audio preview.
+- `src/shotmeter_dobby_v91_selectable.cpp`:
+  - Added an asynchronous audio-preview request queue consumed by the existing OpenSL worker. The touch callback enqueues only; OpenSL playback remains on the audio worker, not on the game input or rendering callback.
+  - Preview is available only for audio selection 0 (Green Giant), because the other two GUI rows remain placeholders and no audio assets are implemented for them.
+  - Disabled the v94 on-screen diagnostic HUD and its release-path activation; runtime logs remain available.
+- No third custom runtime library was added; all changes remain in the existing two-library design.
+
+### Source commits
+- Crown mask, shine removal, and radial flash/glow: `12e641d9adb77fb34b30e2e9dd74d705e009dba2`
+- Arimo Bold atlas generator: `0b4c9023bece8e2fac9e1d279cf9517a23827142`
+- GUI Arimo Bold rendering: `a801c4a9e71d912c59ed141c3c6542c2d24c3113`
+- Remove obsolete bitmap font table: `e1a32a5c6abc7c18019317e0bcb0d7bc375df676`
+- Arimo generation step and OFL license: `aebe5ce29a14fd76e1fca39ea87833df1e139b40`
+- Asynchronous SFX preview worker: `79addb62a3acb8f6566e33fb9fde4ecd172dccf5`
+- Green Giant row invokes preview: `934469b85100342ae623e2739a0f3d1af6aa6edf`
+- Disable release diagnostic HUD: `106a4e944f1211aa65e0ce873e6b2ebadca466c3`, `48c6a6fd6ee37a101c37ccf532bda22bd5e0586b`
+- v95.3 artifact workflow/license packaging: `91a64cc7b064978b2110c5cec9c84a43ba668325`
+- Final Crown glow viewport expansion: `8708de91d919e70cd67f823d0138f038faf2644c`
+
+### CI build and artifact
+- Workflow: POT MOD in-place main ELF injection objects
+- Run: `48431279355` — completed successfully, including generated font atlas, ARM64 configuration, native build, host-object checks, plugin ABI inspection, and artifact upload.
+- Build source commit: `8708de91d919e70cd67f823d0138f038faf2644c`
+- Artifact: `pot-mod-v95.3-crown-font-audio-preview-arm64`
+- Artifact SHA-256: `1c3ca1fc515528c2636cf216b60bee1f1d6c66789aeb75f3fa641e209d6165b8`
+
+### Final two-library pair and static validation
+The in-place injector was run against the full-size `libnba_orig.so` from the v73 APK with the clean original `libnba2k20_clean_opt.so` supplied as the identity/dependency reference. The clean reference file itself was not modified.
+
+- `libnba2k20_clean_opt.so`: 46,411,360 bytes; SHA-256 `0cf106abdad5d55c842ab04e84e22bb60044788f1e99f0cfb2ac88ba5b3299de`
+- `libshotmeter.so`: 1,390,584 bytes; SHA-256 `3849c5da1ab66105fc4e34bc64c800605b932de8d6c738fea769122ffedb912d`
+
+Checks:
+- Both files are ELF64 AArch64 shared libraries.
+- Main SONAME is `libnba_clean_opt.so`; its `DT_NEEDED` list exactly matches the clean reference.
+- Plugin SONAME is `libshotmeter.so`; required exports include `Shotmeter_GetApi`, `Agent_OnAttach`, `Agent_OnUnload`, `JNI_OnLoad`, and `shotmeter_plugin_set_selection`.
+- ZIP integrity passed.
+- The package contains exactly two `.so` files under `lib/arm64-v8a/`, with a build report and the Arimo OFL 1.1 license alongside them.
+- Pair ZIP: `POT_MOD_v95.3_CROWN_FONT_AUDIO_PREVIEW_ARM64_PAIR.zip`
+- Pair ZIP SHA-256: `7636ab1456e57aa6ee64f63469235b3784d5536d8bd20e5003e55bcf1d719d00`
+
+### Validation boundary
+The source changes, font generation, CI ARM64 build, in-place injection, ELF/SONAME/dependency/export checks, and ZIP integrity check are complete. The user has not yet installed/tested this v95.3 pair. Crown transparency/glow, diagonal-streak removal, new font appearance, SFX preview playback, and diagnostic-HUD removal still require on-device confirmation.
