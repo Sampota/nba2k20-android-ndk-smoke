@@ -28,6 +28,8 @@ void Overlay_Draw(int width, int height);
 void Overlay_NotifyResult(int result);
 void Overlay_SetMeterAnchor(float center_x_gl, float center_y_gl);
 bool Overlay_GetMeterAnchor(float *center_x_gl, float *center_y_gl);
+void Overlay_SetPlayerHeadAnchor(float center_x_gl, float center_y_gl);
+bool Overlay_GetPlayerHeadAnchor(float *center_x_gl, float *center_y_gl);
 
 #ifdef __cplusplus
 extern "C" {
