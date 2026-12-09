@@ -2,7 +2,7 @@ name: POT MOD in-place main ELF injection objects
 
 on:
   push:
-    branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev, pot-mod-v94-4-gles3-gui-fix]
+    branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev, pot-mod-v94-4-gles3-gui-fix, pot-mod-v94-5-row-primary-fix]
   pull_request:
     branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev]
   workflow_dispatch:
@@ -110,14 +110,16 @@ jobs:
           readelf --dyn-syms --wide "$PLUGIN_V94" | grep -F "Shotmeter_GetApi"
           readelf --dyn-syms --wide "$PLUGIN_V94" | grep -F "shotmeter_plugin_set_fps_mode"
           readelf --dyn-syms --wide "$PLUGIN_V94" | grep -F "shotmeter_plugin_get_fps_mode"
-          strings "$PLUGIN_V94" | grep -F "ShotmeterDobbyV94"
+          strings "$PLUGIN_V94" | grep -F "ShotmeterDobbyV945"
+           strings "$PLUGIN_V94" | grep -F "_ZN11OPTIONS_ROW12MousePrimaryEP16PROCESS_INSTANCEff"
+           strings "$PLUGIN_V94" | grep -F "row-primary value-tap hook installed"
           strings "$PLUGIN_V94" | grep -F "TargetFramerate_Get"
           readelf -d "$PLUGIN_V94"
 
       - name: Upload in-place injection inputs
         uses: actions/upload-artifact@v4
         with:
-          name: pot-mod-v94-4-gles3-gui-fix-injection-inputs-arm64
+          name: pot-mod-v94-5-row-primary-fix-injection-inputs-arm64
           path: |
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_native_menu_host.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_shotmeter_loader.cpp.o
