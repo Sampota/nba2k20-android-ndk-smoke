@@ -406,6 +406,13 @@ static struct {
 
 static std::atomic<bool> g_fpsDiagnosticEnabled{false};
 static std::atomic<uint32_t> g_fpsDiagnosticValue{0};
+static std::atomic<int32_t> g_diagRowHitHook{-999};
+static std::atomic<int32_t> g_diagCellPrimaryHook{-999};
+static std::atomic<uint32_t> g_diagForcedRowHits{0};
+static std::atomic<uint32_t> g_diagMiddleTaps{0};
+static std::atomic<int32_t> g_diagLastOpenStatus{-999};
+static std::atomic<uint32_t> g_diagGuiOpen{0};
+static std::atomic<int32_t> g_diagGuiRenderStatus{0};
 static pthread_mutex_t g_shotgui_mutex = PTHREAD_MUTEX_INITIALIZER;
 static std::atomic<uint32_t> g_shotgui_render_count{0};
 static std::atomic<int32_t> g_shotgui_render_status{0};
@@ -1305,6 +1312,27 @@ extern "C" void ShotGUI_SetFpsDiagnostic(bool enabled, uint32_t fps) {
     g_fpsDiagnosticEnabled.store(enabled, std::memory_order_release);
 }
 
+extern "C" void ShotGUI_SetRuntimeDiagnostics(int32_t rowHitHook,
+                                               int32_t cellPrimaryHook,
+                                               uint32_t forcedRowHits,
+                                               uint32_t middleTaps,
+                                               int32_t lastOpenStatus,
+                                               uint32_t guiOpen,
+                                               int32_t guiRenderStatus) {
+    g_diagRowHitHook.store(rowHitHook, std::memory_order_release);
+    g_diagCellPrimaryHook.store(cellPrimaryHook, std::memory_order_release);
+    g_diagForcedRowHits.store(forcedRowHits, std::memory_order_release);
+    g_diagMiddleTaps.store(middleTaps, std::memory_order_release);
+    g_diagLastOpenStatus.store(lastOpenStatus, std::memory_order_release);
+    g_diagGuiOpen.store(guiOpen, std::memory_order_release);
+    g_diagGuiRenderStatus.store(guiRenderStatus, std::memory_order_release);
+}
+
+static const char *diagHookState(int32_t code) {
+    if (code == -999) return "WAIT";
+    return code == 0 ? "OK" : "FAIL";
+}
+
 static void drawFpsDiagnosticHud(void) {
     const float oldPanelPx = G.panelPx, oldPanelPy = G.panelPy, oldScale = G.scale;
     G.panelPx = 10.0f;
@@ -1317,13 +1345,33 @@ static void drawFpsDiagnosticHud(void) {
     glDisable(GL_STENCIL_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    drawRoundRect(0.0f, 0.0f, 100.0f, 34.0f, 5.0f, 5.0f,
+    drawRoundRect(0.0f, 0.0f, 360.0f, 104.0f, 5.0f, 5.0f,
                   C_PANEL, C_GREEN, 1.0f, C(0,0,0,0), 0, 0, 0);
     G.textVerts.clear();
-    char label[24];
-    snprintf(label, sizeof(label), "FPS %u",
+    char line[48];
+    snprintf(line, sizeof(line), "FPS %u",
              g_fpsDiagnosticValue.load(std::memory_order_acquire));
-    addTextCenteredXY(50.0f, 17.0f, 2.0f, C_TEXT, label);
+    addText(10.0f, 8.0f, 1.2f, C_TEXT, line);
+
+    snprintf(line, sizeof(line), "ROW HOOK %s",
+             diagHookState(g_diagRowHitHook.load(std::memory_order_acquire)));
+    addText(10.0f, 27.0f, 1.0f, C_TEXT, line);
+
+    snprintf(line, sizeof(line), "CELL HOOK %s",
+             diagHookState(g_diagCellPrimaryHook.load(std::memory_order_acquire)));
+    addText(10.0f, 43.0f, 1.0f, C_TEXT, line);
+
+    snprintf(line, sizeof(line), "HITS %u TAP %u",
+             g_diagForcedRowHits.load(std::memory_order_acquire),
+             g_diagMiddleTaps.load(std::memory_order_acquire));
+    addText(10.0f, 59.0f, 1.0f, C_TEXT, line);
+
+    const uint32_t isOpen = g_diagGuiOpen.load(std::memory_order_acquire);
+    const int32_t openStatus = g_diagLastOpenStatus.load(std::memory_order_acquire);
+    const int32_t renderStatus = g_diagGuiRenderStatus.load(std::memory_order_acquire);
+    snprintf(line, sizeof(line), "GUI %s OPEN %d RENDER %d",
+             isOpen ? "OPEN" : "CLOSED", openStatus, renderStatus);
+    addText(10.0f, 75.0f, 1.0f, C_TEXT, line);
     flushText();
 
     G.panelPx = oldPanelPx;
