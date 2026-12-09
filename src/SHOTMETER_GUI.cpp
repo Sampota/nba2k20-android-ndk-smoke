@@ -204,7 +204,7 @@ varying vec2 vUV;
 varying vec4 vColor;
 uniform sampler2D uFont;
 void main() {
-    float a = texture2D(uFont, vUV).r;
+    float a = texture2D(uFont, vUV).a;
     gl_FragColor = vec4(vColor.rgb * vColor.a, vColor.a) * a;
 }
 )";
@@ -505,13 +505,17 @@ static void bakeFont() {
 
 // We'll generate the font texture bytes on demand in initGL:
 static void makeFontBytes(uint8_t* out) {
-    memset(out, 0, FONT_TEX_W * FONT_TEX_H);
+    memset(out, 0, FONT_TEX_W * FONT_TEX_H * 4U);
     for (int c = 0; c < 38; c++) {
         for (int r = 0; r < FONT_H; r++) {
             uint8_t row = FONT_5x7[c][r];
             for (int col = 0; col < FONT_W; col++) {
-                int bit = (row >> (4 - col)) & 1;
-                out[r * FONT_TEX_W + c * FONT_CELL + col] = bit ? 255 : 0;
+                const int bit = (row >> (4 - col)) & 1;
+                const size_t p = static_cast<size_t>(r * FONT_TEX_W + c * FONT_CELL + col) * 4U;
+                out[p + 0U] = 255U;
+                out[p + 1U] = 255U;
+                out[p + 2U] = 255U;
+                out[p + 3U] = bit ? 255U : 0U;
             }
         }
     }
@@ -744,21 +748,15 @@ static bool initGL() {
     }
 
     // font texture
-    uint8_t* fbytes = new uint8_t[FONT_TEX_W * FONT_TEX_H];
+    uint8_t* fbytes = new uint8_t[FONT_TEX_W * FONT_TEX_H * 4U];
     makeFontBytes(fbytes);
     glGenTextures(1, &G.texFont);
     glBindTexture(GL_TEXTURE_2D, G.texFont);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    const GLint channelInternalFormat = G.es3 ? GL_R8 : GL_ALPHA;
-    const GLenum channelFormat = G.es3 ? GL_RED : GL_ALPHA;
-    if (G.es3) {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_ONE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_ONE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_ONE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_RED);
-    }
-    glTexImage2D(GL_TEXTURE_2D, 0, channelInternalFormat, FONT_TEX_W, FONT_TEX_H, 0,
-                 channelFormat, GL_UNSIGNED_BYTE, fbytes);
+    // Use an explicit RGBA atlas instead of relying on RED/ALPHA swizzles;
+    // this keeps glyph coverage consistent across GLES 2 and GLES 3 drivers.
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, FONT_TEX_W, FONT_TEX_H, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, fbytes);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
