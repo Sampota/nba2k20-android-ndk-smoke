@@ -219,8 +219,13 @@ attribute vec2 aUV;
 attribute vec4 aColor;
 varying vec2 vUV;
 varying vec4 vColor;
+uniform vec2 uScreenSize;
 void main() {
-    gl_Position = vec4(aPos, 0.0, 1.0);
+    // Text vertices are generated in surface pixels, not clip coordinates.
+    // Convert the pixel-space position to OpenGL's [-1, +1] clip-space range.
+    vec2 safeSize = max(uScreenSize, vec2(1.0, 1.0));
+    vec2 clipPos = (aPos / safeSize) * 2.0 - 1.0;
+    gl_Position = vec4(clipPos, 0.0, 1.0);
     vUV = aUV;
     vColor = aColor;
 }
@@ -245,7 +250,7 @@ struct {
 
     // text
     GLuint progText = 0, texFont = 0, vboText = 0, vaoText = 0;
-    GLint tFont = -1;
+    GLint tFont = -1, tScreenSize = -1;
     std::vector<TextVertex> textVerts;
 
     // frame state
@@ -519,9 +524,21 @@ static bool initGL() {
     // The panel itself only requires the rectangle shader. Optional text and
     // animation shader failures must not hide the entire customization panel.
     G.progText = linkTextProgram();
-    if (G.progText) G.tFont = glGetUniformLocation(G.progText, "uFont");
-    else __android_log_print(ANDROID_LOG_WARN, SHOTGUI_LOG_TAG,
-                             "Text shader unavailable; panel draws without labels");
+    if (G.progText) {
+        G.tFont = glGetUniformLocation(G.progText, "uFont");
+        G.tScreenSize = glGetUniformLocation(G.progText, "uScreenSize");
+        if (G.tFont < 0 || G.tScreenSize < 0) {
+            __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
+                                "Text shader missing required uniforms font=%d screen=%d",
+                                G.tFont, G.tScreenSize);
+            glDeleteProgram(G.progText);
+            G.progText = 0;
+        }
+    }
+    if (!G.progText) {
+        __android_log_print(ANDROID_LOG_WARN, SHOTGUI_LOG_TAG,
+                            "Text shader unavailable; panel draws without labels");
+    }
     // shared quad
     static const float quad[8] = {-1,-1, 1,-1, -1,1, 1,1};
     glGenBuffers(1, &G.vboQuad);
@@ -729,13 +746,15 @@ static void addTextCenteredXY(float dcx, float dcy, float charScale, Color c, co
 }
 
 static void flushText() {
-    if (!G.progText || G.textVerts.empty()) return;
+    if (!G.progText || G.tFont < 0 || G.tScreenSize < 0 ||
+        G.W <= 0 || G.H <= 0 || G.textVerts.empty()) return;
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(G.progText);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, G.texFont);
     glUniform1i(G.tFont, 0);
+    glUniform2f(G.tScreenSize, static_cast<GLfloat>(G.W), static_cast<GLfloat>(G.H));
 
     glViewport(0, 0, G.W, G.H);
     glBindBuffer(GL_ARRAY_BUFFER, G.vboText);
@@ -752,7 +771,14 @@ static void flushText() {
         glEnableVertexAttribArray(2);
         glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(TextVertex), (void*)16);
     }
-    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)G.textVerts.size());
+    const GLsizei vertexCount = static_cast<GLsizei>(G.textVerts.size());
+    glDrawArrays(GL_TRIANGLES, 0, vertexCount);
+    static std::atomic<bool> loggedFirstTextDraw{false};
+    if (!loggedFirstTextDraw.exchange(true, std::memory_order_acq_rel)) {
+        __android_log_print(ANDROID_LOG_INFO, SHOTGUI_LOG_TAG,
+                            "Text draw submitted vertices=%d surface=%dx%d fontTex=%u",
+                            vertexCount, G.W, G.H, G.texFont);
+    }
     G.textVerts.clear();
 }
 
