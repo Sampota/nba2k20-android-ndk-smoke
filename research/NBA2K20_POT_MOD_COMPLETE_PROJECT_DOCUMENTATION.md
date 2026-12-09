@@ -378,3 +378,20 @@ The user will first test the latest v95.1 two-library pair (Crown cleanup + GUI 
 - Add diagnostics/tests for shot lifecycle, shot-type filtering, final outcome, collision classification, and one-shot-only playback.
 - Build and statically inspect the same two-library package; verify ELF64 AArch64, SONAMEs, dependencies, and that the clean original game ELF hash is preserved.
 - Clearly distinguish compilation/static checks from actual on-device gameplay tests. Do not claim Hall of Fame gameplay validation until the user tests and reports it.
+
+
+## 17. v95.1 on-device Crown test feedback (2026-12-09)
+
+The user supplied an in-game screenshot from testing the v95.1 pair. The Crown is visible above the player during an Excellent result, but the user reports three remaining visual defects:
+1. Crown is still too large compared with the Green Flame; the previous size adjustment did not achieve the requested visual match.
+2. One horizontal line remains visible through/near the Crown (the user notes that only one line remains).
+3. A rectangular box/boundary around the animation is visible; the effect should blend transparently into the game scene.
+
+### Required next Crown cleanup
+- Measure/compare the actual rendered Crown silhouette against the Green Flame in the same gameplay frame and reduce the Crown's visible footprint to match; do not rely only on design-space width or GUI preview sizing.
+- Trace the remaining horizontal line to its shader geometry/overlay draw path and remove the unwanted line without deleting intended Crown details.
+- Trace the rectangular boundary to the fragment shader's alpha/output and viewport/quad composition. Ensure pixels outside the Crown/glow have zero alpha and correct premultiplied-alpha blending; remove any hard rectangular contribution while retaining the soft glow.
+- Recheck GL state restoration and ensure the fix does not affect other overlays or gameplay rendering.
+
+### Validation status
+These are user-confirmed on-device visual defects. No fix has yet been implemented or built for them. The screenshot confirms the Crown renders in gameplay; it does not establish that the miss-SFX feature has been implemented or tested.
