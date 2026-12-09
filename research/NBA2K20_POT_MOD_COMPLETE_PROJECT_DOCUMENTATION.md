@@ -346,3 +346,35 @@ The user supplied a reverse-engineering summary describing the game's make/miss 
 
 ### Validation status
 The five-difficulty shared-path claim and all addresses/offsets above are user-provided research and have not yet been independently checked against the exact clean ELF or tested in-game on each difficulty. Validate the common call paths and compare difficulty-dependent inputs with controlled tests on Rookie, Pro, All-Star, Superstar, and Hall of Fame before marking compatibility complete. No make/miss probability modification is authorized by this note.
+
+
+## 16. Next planned update — jumpshot make/miss SFX (2026-12-09)
+
+### Current release test gate
+The user will first test the latest v95.1 two-library pair (Crown cleanup + GUI text fallback) on their phone. Do not treat that release as gameplay-validated until the user reports the results. Keep the next feature work separate from the v95.1 test.
+
+### Architecture — exactly two libraries
+- Implement custom shot/miss detection, classification, event handling, and sound playback in `libshotmeter.so`.
+- Keep `libnba2k20_clean_opt.so` as the game library providing the original shot logic and observed state. Do not add new gameplay behavior or alter its make/miss probability.
+- No third custom runtime library.
+- Hook/read the main game library only through verified interfaces from `libshotmeter.so`; validate addresses, signatures, calling conventions, and offsets against the exact target ELF before use.
+
+### Feature checklist
+1. Detect shot launch and identify the user-controlled shooter.
+2. Restrict the feature to jumpshots; explicitly exclude layups, dunks, and floaters (including verifying running-floater animation classification).
+3. Observe the game's existing make/miss decision and wait for a reliable terminal outcome.
+4. Classify confirmed missed jumpshots:
+   - Airball → play `fahh-pump.mp3`.
+   - Rim/backboard-contact miss → play `brick-on-metal-sound-effect12.mp3`.
+   - Block/deflection or ambiguous outcome → do not guess; only play a sound if a reliable classification is established.
+5. Made shots produce no miss SFX.
+6. Enforce at most one sound per shot; prevent duplicate, stale, delayed, or overlapping playback.
+7. Preload/reuse audio resources and avoid per-frame/per-shot allocations.
+8. Preserve existing shotmeter behavior, make/miss probability, difficulty tuning, and game physics.
+9. Primary gameplay validation difficulty: Hall of Fame. Shared code paths across other difficulties remain a compatibility goal, not a requirement for separate builds or separate implementations.
+
+### Validation before delivery
+- Verify all hook addresses, signatures, offsets, and outcome/collision signals against the exact clean ARM64 ELF and its build identity.
+- Add diagnostics/tests for shot lifecycle, shot-type filtering, final outcome, collision classification, and one-shot-only playback.
+- Build and statically inspect the same two-library package; verify ELF64 AArch64, SONAMEs, dependencies, and that the clean original game ELF hash is preserved.
+- Clearly distinguish compilation/static checks from actual on-device gameplay tests. Do not claim Hall of Fame gameplay validation until the user tests and reports it.
