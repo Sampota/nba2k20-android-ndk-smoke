@@ -778,6 +778,11 @@ static bool initGL() {
         glBindVertexArray(0);
     }
 
+    // Noise texture keeps the compact single-channel format; the font atlas
+    // above uses RGBA so glyph alpha is portable across GLES drivers.
+    const GLint channelInternalFormat = G.es3 ? GL_R8 : GL_ALPHA;
+    const GLenum channelFormat = G.es3 ? GL_RED : GL_ALPHA;
+
     // noise texture
     bakeNoise();
     glGenTextures(1, &G.texNoise);
