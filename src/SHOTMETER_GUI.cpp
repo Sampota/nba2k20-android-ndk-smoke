@@ -1181,10 +1181,38 @@ static void drawGUI() {
             const float cy = sy + SQ_SIZE * 0.5f;
             const char* icon = (UI.tab == 0) ? meterIcons[i] : fxIcons[i];
             const char* tag = (UI.tab == 0) ? meterTags[i] : fxTags[i];
-            addTextCenteredXY(cx, cy - 18.0f, 5.0f,
-                              (UI.square[UI.tab] == i) ? C_GREEN : C_TEXT_NUM, icon);
+            const bool selected = (UI.square[UI.tab] == i);
+            const Color iconInk = selected ? C_GREEN : C_TEXT_NUM;
+            drawRoundRect(cx - 29.0f, cy - 49.0f, 58.0f, 58.0f, 10.0f, 10.0f,
+                          C(0.055f, 0.105f, 0.075f, 1.0f),
+                          selected ? C_GREEN : C_BORDER, 1.2f,
+                          C(0,0,0,0), 0, 0, 0);
+
+            if (UI.tab == 0 && i == 1) {
+                // Sword glyph: blade, crossguard, grip and pommel.
+                drawRoundRect(cx - 2.5f, cy - 43.0f, 5.0f, 31.0f, 2.0f, 2.0f,
+                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
+                drawRoundRect(cx - 17.0f, cy - 15.0f, 34.0f, 5.0f, 2.0f, 2.0f,
+                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
+                drawRoundRect(cx - 3.0f, cy - 10.0f, 6.0f, 17.0f, 2.0f, 2.0f,
+                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
+                drawRoundRect(cx - 6.0f, cy + 6.0f, 12.0f, 5.0f, 2.0f, 2.0f,
+                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
+            } else if (UI.tab == 2 && i == 1) {
+                // Crown glyph: three raised points and a jeweled lower band.
+                drawRoundRect(cx - 20.0f, cy - 26.0f, 7.0f, 22.0f, 2.0f, 2.0f,
+                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
+                drawRoundRect(cx - 3.5f, cy - 40.0f, 7.0f, 36.0f, 2.0f, 2.0f,
+                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
+                drawRoundRect(cx + 13.0f, cy - 26.0f, 7.0f, 22.0f, 2.0f, 2.0f,
+                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
+                drawRoundRect(cx - 22.0f, cy - 5.0f, 44.0f, 8.0f, 2.0f, 2.0f,
+                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
+            } else {
+                addTextCenteredXY(cx, cy - 18.0f, 5.0f, iconInk, icon);
+            }
             addTextCenteredXY(cx, cy + 37.0f, 1.8f,
-                              (UI.square[UI.tab] == i) ? C_GREEN : C_TEXT_TAG, tag);
+                              selected ? C_GREEN : C_TEXT_TAG, tag);
             if (UI.square[UI.tab] == i)
                 addTextCenteredXY(cx, sy + SQ_SIZE - 12.0f, 1.0f, C_GREEN, "SELECTED");
         }
