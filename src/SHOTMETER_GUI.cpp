@@ -78,7 +78,6 @@ static const Color C_SQUARE_SEL = C(0.075f, 0.175f, 0.105f, 1.0f);
 static const Color C_BORDER     = C(0.180f, 0.215f, 0.230f, 1.0f);
 static const Color C_SEL_BORDER = C(0.250f, 0.950f, 0.450f, 1.0f);
 static const Color C_TEXT       = C(0.930f, 0.955f, 0.940f, 1.0f);
-static const Color C_TEXT_NUM   = C(0.870f, 0.920f, 0.885f, 1.0f);
 static const Color C_TEXT_TAG   = C(0.640f, 0.710f, 0.670f, 1.0f);
 static const Color C_TEXT_DIM   = C(0.510f, 0.590f, 0.550f, 1.0f);
 static const Color C_GREEN      = C(0.250f, 0.950f, 0.450f, 1.0f);
