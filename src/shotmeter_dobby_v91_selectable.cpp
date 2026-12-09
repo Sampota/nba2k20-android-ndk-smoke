@@ -84,7 +84,6 @@ static const char kHeadSymbol[] = "_Z30PlayerIconUtil_GetHeadLocationP12AI_NBA_A
 static const char kSavedGetterSymbol[] = "_Z32PlayerIconManager3D_GetSavedViewv";
 static const char kProjectSymbol[] = "_Z14VCView_ProjectPK6VCVIEWPKDv4_fPS2_";
 static const char kComponentSymbol[] = "g_ShotIndicatorComponent";
-static const char kSwapSymbol[] = "eglSwapBuffers";
 static const char kReleaseEventSymbol[] = "_Z20EVT_UserShotReleasedP12AI_NBA_ACTOR23MVS_SHOT_RELEASE_TIMINGff";
 static const char kBalancedDiceSymbol[] = "_Z30PHY_LaunchShotBalancedDiceRollP8AI_ACTORP7AI_BALLif5_bool19PHY_SHOT_TRAJECTORY23MVS_SHOT_RELEASE_TIMING";
 static const char kGetLocationSymbol[] = "_ZNK8AI_ACTOR11GetLocationEPDv4_f";
