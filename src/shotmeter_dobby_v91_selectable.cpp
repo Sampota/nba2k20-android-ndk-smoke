@@ -56,9 +56,9 @@ extern "C" void ShotGUI_SetRuntimeDiagnostics(int32_t row_hit_hook,
 
 // v67 CI output-path verification was corrected in the companion workflow.
 #if defined(SHOTMETER_BUILD_V94)
-#define LOG_TAG "ShotmeterDobbyV94"
-#define SHOTMETER_BUILD_LABEL "v94.4"
-#define DIAG_NAME "shotmeter.dobby-v94.4-gles3-gui-fix-diagnostic"
+#define LOG_TAG "ShotmeterDobbyV945"
+#define SHOTMETER_BUILD_LABEL "v94.5"
+#define DIAG_NAME "shotmeter.dobby-v94.5-row-primary-input-fix"
 #elif defined(SHOTMETER_BUILD_V93)
 #define LOG_TAG "ShotmeterDobbyV93"
 #define SHOTMETER_BUILD_LABEL "v93"
@@ -94,6 +94,8 @@ static const char kOptionsToggleCellMousePrimarySymbol[] =
     "_ZN19OPTIONS_TOGGLE_CELL12MousePrimaryEP16PROCESS_INSTANCEff5_bool";
 static const char kOptionsRowMouseHitSymbol[] =
     "_ZN11OPTIONS_ROW8MouseHitEP16PROCESS_INSTANCEff";
+static const char kOptionsRowMousePrimarySymbol[] =
+    "_ZN11OPTIONS_ROW12MousePrimaryEP16PROCESS_INSTANCEff";
 static constexpr uintptr_t kShotmeterRowNameCrc = 0x1D85C637U;
 static constexpr uintptr_t kTargetFramerateGetOffset = 0x01510A74ULL;
 
@@ -111,6 +113,7 @@ using GradeFn = int32_t (*)(float, float);
 using TargetFramerateGetFn = int32_t (*)(void);
 using OptionsToggleCellMousePrimaryFn = void (*)(void *, void *, float, float, bool);
 using OptionsRowMouseHitFn = bool (*)(void *, void *, float, float);
+using OptionsRowMousePrimaryFn = void (*)(void *, void *, float, float);
 
 static void *g_game = nullptr;
 static const char *g_game_name = "not-found";
@@ -154,9 +157,15 @@ static TargetFramerateGetFn g_original_target_framerate_get = nullptr;
 static void *g_options_toggle_cell_mouse_primary_address = nullptr;
 static OptionsToggleCellMousePrimaryFn g_original_options_toggle_cell_mouse_primary = nullptr;
 static int g_options_toggle_cell_mouse_primary_hook_code = -999;
+static std::atomic<uint32_t> g_shotmeter_toggle_cell_primary_calls{0};
 static void *g_options_row_mouse_hit_address = nullptr;
 static OptionsRowMouseHitFn g_original_options_row_mouse_hit = nullptr;
 static int g_options_row_mouse_hit_hook_code = -999;
+static void *g_options_row_mouse_primary_address = nullptr;
+static OptionsRowMousePrimaryFn g_original_options_row_mouse_primary = nullptr;
+static int g_options_row_mouse_primary_hook_code = -999;
+static std::atomic<uint32_t> g_shotmeter_row_primary_calls{0};
+static std::atomic<uint32_t> g_shotmeter_row_primary_matches{0};
 static std::atomic<uint32_t> g_shotmeter_row_hits_forced{0};
 static std::atomic<uint32_t> g_shotmeter_middle_value_taps{0};
 static std::atomic<int32_t> g_shotmeter_last_gui_open_status{-999};
@@ -624,14 +633,10 @@ static bool shotmeter_row_matches(const void *row) {
     return name_crc == static_cast<uint32_t>(kShotmeterRowNameCrc);
 }
 
-// OPTIONS_TOGGLE_CELL stores its owning OPTIONS_ROW* at +0x10.
-static bool shotmeter_toggle_row_matches(const void *cell) {
-    if (!cell) return false;
-    uintptr_t row = 0;
-    memcpy(&row, static_cast<const uint8_t *>(cell) + 0x10U, sizeof(row));
-    return shotmeter_row_matches(reinterpret_cast<const void *>(row));
-}
-
+// The toggle-cell object at row +0x10 is the value cell. Its own +0x10
+// field is a model/handle pointer, not its owning OPTIONS_ROW*. The earlier
+// cell-to-row CRC check therefore never matched. Detect the row at the
+// authoritative OPTIONS_ROW::MousePrimary dispatch instead.
 static bool toggle_arrow_hit(const void *cell, float x, float y) {
     if (!cell || !std::isfinite(x) || !std::isfinite(y)) return false;
     const uint8_t *p = static_cast<const uint8_t *>(cell);
@@ -655,33 +660,64 @@ static bool toggle_arrow_hit(const void *cell, float x, float y) {
            inside(right_x0, right_y0, right_x1, right_y1);
 }
 
+static bool shotmeter_row_contains_point(const void *row, float x, float y) {
+    if (!row || !std::isfinite(x) || !std::isfinite(y)) return false;
+    const uint8_t *p = static_cast<const uint8_t *>(row);
+    float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+    memcpy(&x0, p + 0x20U, sizeof(float));
+    memcpy(&y0, p + 0x24U, sizeof(float));
+    memcpy(&x1, p + 0x30U, sizeof(float));
+    memcpy(&y1, p + 0x34U, sizeof(float));
+    return std::isfinite(x0) && std::isfinite(y0) &&
+           std::isfinite(x1) && std::isfinite(y1) &&
+           x0 <= x1 && y0 <= y1 &&
+           x >= x0 && x <= x1 && y >= y0 && y <= y1;
+}
+
 static void options_toggle_cell_mouse_primary_proxy(
     void *cell, void *process, float x, float y, bool primary) {
+    g_shotmeter_toggle_cell_primary_calls.fetch_add(1U, std::memory_order_relaxed);
     const OptionsToggleCellMousePrimaryFn original =
         g_original_options_toggle_cell_mouse_primary;
-    // The final bool is a focus/selection hint in the stock cell path, not
-    // an indication that the tap was on an arrow. The row CRC plus arrow
-    // rectangles identify the requested middle-value activation.
-    if (cell && process && shotmeter_toggle_row_matches(cell) &&
-        !toggle_arrow_hit(cell, x, y)) {
-        const uint32_t count =
-            g_shotmeter_middle_value_taps.fetch_add(1U, std::memory_order_relaxed) + 1U;
-        const int32_t status = shotmeter_plugin_open_customization();
-        g_shotmeter_last_gui_open_status.store(status, std::memory_order_release);
-        if (status == SHOTMETER_PLUGIN_OK) {
-            if (count == 1U || (count % 100U) == 0U)
-                LOGI("SHOTMETER middle-value tap opened customization; count=%u", count);
-            return;
-        }
-        LOGE("SHOTMETER middle-value tap could not open customization: %d", status);
-    }
     if (original) original(cell, process, x, y, primary);
 }
 
-// OPTIONS_ROW::MouseHit currently reports false for a toggle row's central
-// value area because OPTIONS_CELL::MouseHit is the inert base implementation.
-// Preserve the stock hit result, but allow the entire SHOTMETER row rectangle
-// to be selected so its existing MousePrimary callback can receive a centre tap.
+static void options_row_mouse_primary_proxy(
+    void *row, void *process, float x, float y) {
+    g_shotmeter_row_primary_calls.fetch_add(1U, std::memory_order_relaxed);
+    const OptionsRowMousePrimaryFn original = g_original_options_row_mouse_primary;
+
+    if (row && process && shotmeter_row_matches(row) &&
+        shotmeter_row_contains_point(row, x, y)) {
+        g_shotmeter_row_primary_matches.fetch_add(1U, std::memory_order_relaxed);
+        uintptr_t value_cell = 0;
+        memcpy(&value_cell, static_cast<const uint8_t *>(row) + 0x10U,
+               sizeof(value_cell));
+
+        // Preserve native arrow behavior. A non-arrow tap on the SHOTMETER
+        // value cell opens customization directly from the row dispatch;
+        // it no longer depends on the toggle-cell's unrelated +0x10 handle.
+        if (value_cell != 0U &&
+            !toggle_arrow_hit(reinterpret_cast<const void *>(value_cell), x, y)) {
+            const uint32_t count =
+                g_shotmeter_middle_value_taps.fetch_add(1U, std::memory_order_relaxed) + 1U;
+            const int32_t status = shotmeter_plugin_open_customization();
+            g_shotmeter_last_gui_open_status.store(status, std::memory_order_release);
+            if (status == SHOTMETER_PLUGIN_OK) {
+                if (count == 1U || (count % 100U) == 0U)
+                    LOGI("SHOTMETER row-primary value tap opened customization; count=%u", count);
+                return;
+            }
+            LOGE("SHOTMETER row-primary value tap could not open customization: %d", status);
+        }
+    }
+
+    if (original) original(row, process, x, y);
+}
+
+// OPTIONS_ROW::MouseHit reports false for the toggle row's central value area
+// because OPTIONS_CELL::MouseHit is the inert base implementation. Preserve
+// stock hit results while exposing the row rectangle to the primary dispatch.
 static bool options_row_mouse_hit_proxy(void *row, void *process,
                                         float x, float y) {
     const OptionsRowMouseHitFn original = g_original_options_row_mouse_hit;
@@ -689,17 +725,7 @@ static bool options_row_mouse_hit_proxy(void *row, void *process,
     if (stockHit || !shotmeter_row_matches(row) ||
         !std::isfinite(x) || !std::isfinite(y))
         return stockHit;
-
-    const uint8_t *p = static_cast<const uint8_t *>(row);
-    float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
-    memcpy(&x0, p + 0x20U, sizeof(float));
-    memcpy(&y0, p + 0x24U, sizeof(float));
-    memcpy(&x1, p + 0x30U, sizeof(float));
-    memcpy(&y1, p + 0x34U, sizeof(float));
-    if (!std::isfinite(x0) || !std::isfinite(y0) ||
-        !std::isfinite(x1) || !std::isfinite(y1) ||
-        x0 > x1 || y0 > y1 ||
-        x < x0 || x > x1 || y < y0 || y > y1)
+    if (!shotmeter_row_contains_point(row, x, y))
         return false;
 
     const uint32_t count =
@@ -776,6 +802,41 @@ static bool install_shotmeter_middle_value_hook(void) {
     }
     LOGI("SHOTMETER middle-value tap hook installed at %p",
          g_options_toggle_cell_mouse_primary_address);
+    return true;
+}
+
+static bool install_shotmeter_row_primary_hook(void) {
+    g_options_row_mouse_primary_address =
+        resolve(g_game, kOptionsRowMousePrimarySymbol);
+    if (!g_options_row_mouse_primary_address) {
+        g_options_row_mouse_primary_hook_code = -1013;
+        LOGE("OPTIONS_ROW::MousePrimary symbol lookup failed; direct value-tap route disabled");
+        return false;
+    }
+    // Fingerprint captured from the preserved clean ARM64 game ELF at 0x00F4EFCC.
+    static constexpr uint32_t expected[8] = {
+        0x6DBA2BEBU, 0x6D0123E9U, 0xA9025FF8U, 0xA90357F6U,
+        0xA9044FF4U, 0xA9057BFDU, 0x910143FDU, 0xAA0003F4U
+    };
+    if (memcmp(g_options_row_mouse_primary_address, expected, sizeof(expected)) != 0) {
+        g_options_row_mouse_primary_hook_code = -1014;
+        LOGE("OPTIONS_ROW::MousePrimary fingerprint mismatch; direct value-tap route disabled");
+        return false;
+    }
+    void *original = nullptr;
+    g_options_row_mouse_primary_hook_code = DobbyHook(
+        g_options_row_mouse_primary_address,
+        reinterpret_cast<void *>(&options_row_mouse_primary_proxy), &original);
+    g_original_options_row_mouse_primary =
+        reinterpret_cast<OptionsRowMousePrimaryFn>(original);
+    if (g_options_row_mouse_primary_hook_code != 0 ||
+        !g_original_options_row_mouse_primary) {
+        LOGE("OPTIONS_ROW::MousePrimary hook failed: code=%d original=%p",
+             g_options_row_mouse_primary_hook_code, original);
+        return false;
+    }
+    LOGI("OPTIONS_ROW::MousePrimary direct value-tap hook installed at %p",
+         g_options_row_mouse_primary_address);
     return true;
 }
 
@@ -3092,7 +3153,7 @@ static void draw_v94_diagnostic_hud(EGLDisplay display, EGLSurface surface, uint
     const float x = 8.0f;
     const float y = 8.0f;
     const float panelW = std::min(500.0f, static_cast<float>(width) - 16.0f);
-    const float panelH = 144.0f;
+    const float panelH = 180.0f;
     const float scale = std::max(1.45f, std::min(1.85f, static_cast<float>(height) / 760.0f));
     std::vector<CustomUiVertex> vertices;
     vertices.reserve(7000);
@@ -3111,7 +3172,7 @@ static void draw_v94_diagnostic_hud(EGLDisplay display, EGLSurface surface, uint
     const uint32_t tapCount = g_shotmeter_middle_value_taps.load(std::memory_order_relaxed);
     const uint32_t renderCount = ShotGUI_GetRenderCount();
 
-    snprintf(line, sizeof(line), "V94.3 FPS %u SWAP %s", fps, hook_state(g_swap_code));
+    snprintf(line, sizeof(line), "V94.5 FPS %u SWAP %s", fps, hook_state(g_swap_code));
     custom_ui_add_text(vertices, line, tx, y + 9.0f, scale, tw, th, 0.94f, 0.98f, 1.0f, 1.0f);
     snprintf(line, sizeof(line), "ROW %s CELL %s TOUCH %s",
              hook_state(g_options_row_mouse_hit_hook_code),
@@ -3135,6 +3196,17 @@ static void draw_v94_diagnostic_hud(EGLDisplay display, EGLSurface surface, uint
                        0.78f, 0.88f, 0.96f, 1.0f);
     snprintf(line, sizeof(line), "GUI FRAMES %u INITERR %d", renderCount, ShotGUI_GetInitError());
     custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 5.0f, scale, tw, th,
+                       0.78f, 0.88f, 0.96f, 1.0f);
+    snprintf(line, sizeof(line), "ROWPRI %s CALLS %u MATCH %u",
+             hook_state(g_options_row_mouse_primary_hook_code),
+             g_shotmeter_row_primary_calls.load(std::memory_order_relaxed),
+             g_shotmeter_row_primary_matches.load(std::memory_order_relaxed));
+    custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 6.0f, scale, tw, th,
+                       0.78f, 0.88f, 0.96f, 1.0f);
+    snprintf(line, sizeof(line), "CELLPRI %s CALLS %u",
+             hook_state(g_options_toggle_cell_mouse_primary_hook_code),
+             g_shotmeter_toggle_cell_primary_calls.load(std::memory_order_relaxed));
+    custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 7.0f, scale, tw, th,
                        0.78f, 0.88f, 0.96f, 1.0f);
     custom_ui_draw_batch(vertices, width, height);
 }
@@ -3470,6 +3542,7 @@ static jint initialize_agent(void) {
         g_release_event_address = resolve(g_game, kReleaseEventSymbol);
         (void)install_shotmeter_row_hit_hook();
         (void)install_shotmeter_middle_value_hook();
+        (void)install_shotmeter_row_primary_hook();
         g_balanced_dice_address = resolve(g_game, kBalancedDiceSymbol);
         g_get_location_address = resolve(g_game, kGetLocationSymbol);
         g_distance_address = resolve(g_game, kDistanceSymbol);
