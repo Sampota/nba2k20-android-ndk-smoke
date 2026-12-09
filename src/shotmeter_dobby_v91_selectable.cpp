@@ -37,6 +37,7 @@ extern "C" bool ShotGUI_IsVisible(void);
 extern "C" bool ShotGUI_ContainsPoint(float screen_x, float screen_y,
                                        int32_t surface_width, int32_t surface_height);
 extern "C" int32_t ShotGUI_GetRenderStatus(void);
+extern "C" int32_t ShotGUI_GetInitError(void);
 extern "C" uint32_t ShotGUI_GetRenderCount(void);
 extern "C" void ShotGUI_SetFpsDiagnostic(bool enabled, uint32_t fps);
 extern "C" void SwordMeter_Set(float fill01);
@@ -56,8 +57,8 @@ extern "C" void ShotGUI_SetRuntimeDiagnostics(int32_t row_hit_hook,
 // v67 CI output-path verification was corrected in the companion workflow.
 #if defined(SHOTMETER_BUILD_V94)
 #define LOG_TAG "ShotmeterDobbyV94"
-#define SHOTMETER_BUILD_LABEL "v94"
-#define DIAG_NAME "shotmeter.dobby-v94-selectable-fps-diagnostic"
+#define SHOTMETER_BUILD_LABEL "v94.4"
+#define DIAG_NAME "shotmeter.dobby-v94.4-gles3-gui-fix-diagnostic"
 #elif defined(SHOTMETER_BUILD_V93)
 #define LOG_TAG "ShotmeterDobbyV93"
 #define SHOTMETER_BUILD_LABEL "v93"
@@ -3091,8 +3092,8 @@ static void draw_v94_diagnostic_hud(EGLDisplay display, EGLSurface surface, uint
     const float x = 8.0f;
     const float y = 8.0f;
     const float panelW = std::min(500.0f, static_cast<float>(width) - 16.0f);
-    const float panelH = 128.0f;
-    const float scale = std::max(1.15f, std::min(1.55f, static_cast<float>(height) / 900.0f));
+    const float panelH = 144.0f;
+    const float scale = std::max(1.45f, std::min(1.85f, static_cast<float>(height) / 760.0f));
     std::vector<CustomUiVertex> vertices;
     vertices.reserve(7000);
     custom_ui_add_rect(vertices, x, y, x + panelW, y + panelH,
@@ -3132,7 +3133,7 @@ static void draw_v94_diagnostic_hud(EGLDisplay display, EGLSurface surface, uint
              g_fps_hook_calls.load(std::memory_order_relaxed));
     custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 4.0f, scale, tw, th,
                        0.78f, 0.88f, 0.96f, 1.0f);
-    snprintf(line, sizeof(line), "GUI FRAMES %u", renderCount);
+    snprintf(line, sizeof(line), "GUI FRAMES %u INITERR %d", renderCount, ShotGUI_GetInitError());
     custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 5.0f, scale, tw, th,
                        0.78f, 0.88f, 0.96f, 1.0f);
     custom_ui_draw_batch(vertices, width, height);
