@@ -258,6 +258,7 @@ static struct {
     float animT = -1.0f;                   // seconds since a perfect shot; < 0 = no animation
     int   phase = 0, ti = 0;               // demo state machine
     float hold = 0;
+    float displayHeightPx = 0.0f;
     bool  visible = false;
     bool  perfectEffectEnabled = true;
 } M;
@@ -271,7 +272,14 @@ extern "C" void SwordMeter_Set(float fill01)  { M.external = fill01; }
 
 // Show or hide only the sword (the banner and flame are not affected).
 extern "C" void SwordMeter_SetVisible(bool v) { M.visible = v; }
-extern "C" void SwordMeter_SetPerfectEffectEnabled(bool v) { M.perfectEffectEnabled = v; if (!v) M.animT = -1.0f; }
+extern "C" void SwordMeter_SetPerfectEffectEnabled(bool v) {
+    M.perfectEffectEnabled = v;
+    if (!v) M.animT = -1.0f;
+}
+extern "C" void SwordMeter_SetDisplayHeightPixels(float px) {
+    M.displayHeightPx = (px > 0.0f && px < 100000.0f) ? px : 0.0f;
+}
+extern "C" void SwordMeter_ResetPerfectAnimation(void) { M.animT = -1.0f; }
 
 // =====================================================================================
 //  PERFECT-SHOT ANIMATION
@@ -328,6 +336,7 @@ static bool swordInit() {
 
 // A shot was released: only a PERFECT (excellent) shot plays the animation. Misses do nothing here.
 static void swordOnResult(int result) {
+    M.animT = -1.0f;
     if (result == HORN_EXCELLENT && M.perfectEffectEnabled) M.animT = 0.0f;
 }
 
@@ -370,7 +379,8 @@ static void swordDraw(int W, int H) {
     }
 
     // ---- placement: the 180 x 520 design box is centered on the meter center ----
-    float hPx = kHeightFrac * H, s = hPx / kMeterBoxH;
+    float hPx = (M.displayHeightPx > 0.0f) ? M.displayHeightPx : kHeightFrac * H;
+    float s = hPx / kMeterBoxH;
     float cx  = kCenterX * W, cy = (1.0f - kCenterY) * H;
     (void)Overlay_GetMeterAnchor(&cx, &cy);
     float ox  = cx - 0.5f * kMeterBoxW * s;                  // GL pixel of design point (0, 520)
@@ -395,6 +405,27 @@ static void swordDraw(int W, int H) {
     glUniform1f(G.uAlpha, 1.0f);
     Overlay_BindQuad();
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+extern "C" void SwordMeter_DrawPreview(int vx,int vy,int vw,int vh) {
+    if(!G.prog || vw<=0 || vh<=0)return;
+    const float sc=fminf(static_cast<float>(vw)/180.0f,static_cast<float>(vh)/520.0f);
+    if(!(sc>0.0f))return;
+    const float ox=static_cast<float>(vx)+(vw-180.0f*sc)*0.5f;
+    const float oy=static_cast<float>(vy)+(vh-520.0f*sc)*0.5f;
+    GLint op=0,ov[4]={0,0,0,0},ob=0,ova=0;
+    glGetIntegerv(GL_CURRENT_PROGRAM,&op);glGetIntegerv(GL_VIEWPORT,ov);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&ob);glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&ova);
+    glEnable(GL_BLEND);glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_ONE,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_DEPTH_TEST);glDisable(GL_SCISSOR_TEST);glDisable(GL_CULL_FACE);glDisable(GL_STENCIL_TEST);
+    glViewport(vx,vy,vw,vh);glUseProgram(G.prog);
+    glUniform2f(G.uOrigin,ox,oy);glUniform1f(G.uScale,sc);glUniform1f(G.uZoom,1.0f);
+    glUniform1f(G.uFill,0.90f);glUniform1f(G.uGlow,0.0f);glUniform1f(G.uShine,-5.0f);
+    glUniform1f(G.uTime,0.0f);glUniform1f(G.uAlpha,1.0f);
+    Overlay_BindQuad();glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+    glBindVertexArray(static_cast<GLuint>(ova));glBindBuffer(GL_ARRAY_BUFFER,static_cast<GLuint>(ob));
+    glUseProgram(static_cast<GLuint>(op));glViewport(ov[0],ov[1],ov[2],ov[3]);
 }
 
 // Registers the sword meter with the core when this file is part of the build.

@@ -329,7 +329,11 @@ static struct {
 // =====================================================================================
 
 // Turn the crown on or off.
-extern "C" void CrownAnimation_SetEnabled(bool v) { C.enabled = v; if (!v) C.animT = -1.0f; }
+extern "C" void CrownAnimation_SetEnabled(bool v) {
+    C.enabled = v;
+    if (!v) C.animT = -1.0f;
+}
+extern "C" void CrownAnimation_Reset(void) { C.animT = -1.0f; }
 
 // =====================================================================================
 //  ANIMATION
@@ -391,6 +395,7 @@ static bool crownInit() {
 
 // An excellent shot (hit in the green zone) starts the crown. Other results are ignored.
 static void crownOnResult(int result) {
+    C.animT = -1.0f;
     if (C.enabled && result == HORN_EXCELLENT) C.animT = 0.0f;
 }
 
@@ -434,6 +439,26 @@ static void crownDraw(int W, int H) {
     glUniform1f(G.uAlpha, alpha);
     Overlay_BindQuad();
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+extern "C" void CrownAnimation_DrawPreview(int vx,int vy,int vw,int vh) {
+    if(!G.prog || vw<=0 || vh<=0)return;
+    const float sc=fminf(static_cast<float>(vw)/330.0f,static_cast<float>(vh)/265.0f);
+    if(!(sc>0.0f))return;
+    const float cx=static_cast<float>(vx)+vw*0.5f,cy=static_cast<float>(vy)+vh*0.5f;
+    GLint op=0,ov[4]={0,0,0,0},ob=0,ova=0;
+    glGetIntegerv(GL_CURRENT_PROGRAM,&op);glGetIntegerv(GL_VIEWPORT,ov);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&ob);glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&ova);
+    glEnable(GL_BLEND);glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_ONE,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_DEPTH_TEST);glDisable(GL_SCISSOR_TEST);glDisable(GL_CULL_FACE);glDisable(GL_STENCIL_TEST);
+    glViewport(vx,vy,vw,vh);glUseProgram(G.prog);
+    glUniform2f(G.uOrigin,cx,cy);glUniform1f(G.uScale,sc);glUniform1f(G.uZoom,1.0f);
+    glUniform1f(G.uSpin,0.45f);glUniform1f(G.uGlow,0.86f);glUniform1f(G.uFlash,0.0f);
+    glUniform1f(G.uShine,0.20f);glUniform1f(G.uTime,0.5f);glUniform1f(G.uAlpha,1.0f);
+    Overlay_BindQuad();glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+    glBindVertexArray(static_cast<GLuint>(ova));glBindBuffer(GL_ARRAY_BUFFER,static_cast<GLuint>(ob));
+    glUseProgram(static_cast<GLuint>(op));glViewport(ov[0],ov[1],ov[2],ov[3]);
 }
 
 // Registers the crown with the core when this file is part of the build. It draws after the

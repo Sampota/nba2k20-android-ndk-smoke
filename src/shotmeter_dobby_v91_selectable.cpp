@@ -44,7 +44,10 @@ extern "C" void ShotGUI_SetFpsDiagnostic(bool enabled, uint32_t fps);
 extern "C" void SwordMeter_Set(float fill01);
 extern "C" void SwordMeter_SetVisible(bool visible);
 extern "C" void SwordMeter_SetPerfectEffectEnabled(bool enabled);
+extern "C" void SwordMeter_SetDisplayHeightPixels(float height_px);
+extern "C" void SwordMeter_ResetPerfectAnimation(void);
 extern "C" void CrownAnimation_SetEnabled(bool enabled);
+extern "C" void CrownAnimation_Reset(void);
 extern "C" int32_t shotmeter_plugin_open_customization(void);
 extern "C" void ShotGUI_SetRuntimeDiagnostics(int32_t row_hit_hook,
                                                 int32_t cell_primary_hook,
@@ -251,6 +254,7 @@ static std::atomic<int32_t> g_release_pre_state{-1}, g_release_pre_timing_enum{-
 static std::atomic<uint32_t> g_eligible_local_release_events{0};
 static std::atomic<int32_t> g_component_state{-1};
 static std::atomic<uint32_t> g_tracked_player{0};
+static std::atomic<uint32_t> g_previous_overlay_meter_active{0};
 static std::atomic<int32_t> g_surface_w{0}, g_surface_h{0};
 static std::atomic<int32_t> g_viewport_w{0}, g_viewport_h{0};
 static std::atomic<int32_t> g_framebuffer{-1};
@@ -1715,6 +1719,37 @@ static int init_horn_gl(void) {
     return 0;
 }
 
+extern "C" void Shotmeter_PrepareGUIRenderers(void) {
+    const EGLContext current = eglGetCurrentContext();
+    if (current == EGL_NO_CONTEXT) return;
+    if (G.ctx != current) {
+        G = {};
+        G.ctx = current;
+        g_gl_init_attempts.store(0, std::memory_order_relaxed);
+    }
+    const uint64_t now = monotonic_ns();
+    if (!G.ok) {
+        static uint64_t lastHornAttemptNs = 0;
+        const uint32_t attempts = g_gl_init_attempts.load(std::memory_order_relaxed);
+        if (attempts < 3 || now < lastHornAttemptNs ||
+            now - lastHornAttemptNs >= 2000000000ULL) {
+            lastHornAttemptNs = now;
+            g_gl_init_attempts.fetch_add(1, std::memory_order_relaxed);
+            const int code = init_horn_gl();
+            G.ok = (code == 0);
+            g_shader_init_code.store(code, std::memory_order_relaxed);
+        }
+    }
+    if (G.ok && !G.flameOk) {
+        static uint64_t lastFlameAttemptNs = 0;
+        if (lastFlameAttemptNs == 0 || now < lastFlameAttemptNs ||
+            now - lastFlameAttemptNs >= 2000000000ULL) {
+            lastFlameAttemptNs = now;
+            (void)init_claude_flame_gl();
+        }
+    }
+}
+
 static int glyph_index(char c) {
     switch (c) {
         case 'P': return 0; case 'E': return 1; case 'R': return 2;
@@ -1875,6 +1910,42 @@ static void draw_horn(int surfaceW, int surfaceH, int anchorX, int anchorY,
 }
 
 
+extern "C" void Shotmeter_DrawHornPreview(int vx,int vy,int vw,int vh) {
+    if (!G.ok || !G.prog || vw <= 0 || vh <= 0) return;
+    GLint op=0, ov[4]={0,0,0,0}, ob=0, ova=0, oa=GL_TEXTURE0, ot=0;
+    glGetIntegerv(GL_CURRENT_PROGRAM,&op); glGetIntegerv(GL_VIEWPORT,ov);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&ob); glGetIntegerv(GL_ACTIVE_TEXTURE,&oa);
+    glActiveTexture(GL_TEXTURE1); glGetIntegerv(GL_TEXTURE_BINDING_2D,&ot);
+    if (G.es3) glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&ova);
+    const float sc=std::min(static_cast<float>(vw)/247.0f,static_cast<float>(vh)/319.0f);
+    if (!(sc>0.0f) || !std::isfinite(sc)) {
+        glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(ot)); glActiveTexture(static_cast<GLenum>(oa)); return;
+    }
+    const float bw=247.0f*sc,bh=319.0f*sc;
+    const float bx=static_cast<float>(vx)+(vw-bw)*0.5f;
+    const float by=static_cast<float>(vy)+(vh-bh)*0.5f;
+    const float fill=0.68f;
+    const float a0=kHornAngBot+(kHornAngTop-kHornAngBot)*fill;
+    const float a1=kHornAngBot+(kHornAngTop-kHornAngBot)*kHornWinLo;
+    glEnable(GL_BLEND); glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_ONE,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_DEPTH_TEST); glDisable(GL_SCISSOR_TEST); glDisable(GL_CULL_FACE); glDisable(GL_STENCIL_TEST);
+    glViewport(vx,vy,vw,vh); glUseProgram(G.prog);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D,G.labelTex);
+    glUniform1i(G.uLabelTex,1); glUniform2f(G.uOrigin,bx,by); glUniform1f(G.uScale,sc);
+    glUniform1f(G.uFill,fill); glUniform1f(G.uFlash,0.0f); glUniform1f(G.uAlpha,1.0f);
+    glUniform2f(G.uDirFill,cosf(a0),sinf(a0)); glUniform2f(G.uDirCap,cosf(a1),sinf(a1));
+    glUniform3f(G.uTint,0.21f,0.82f,0.23f); glUniform3f(G.uLabelTint,0.21f,0.82f,0.23f);
+    glUniform2f(G.uLabelSize,0.0f,0.0f);
+    if(G.es3) glBindVertexArray(G.vao);
+    else { glBindBuffer(GL_ARRAY_BUFFER,G.vbo); glEnableVertexAttribArray(0); glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,nullptr); }
+    glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+    if(G.es3)glBindVertexArray(static_cast<GLuint>(ova));
+    glBindBuffer(GL_ARRAY_BUFFER,static_cast<GLuint>(ob)); glUseProgram(static_cast<GLuint>(op));
+    glViewport(ov[0],ov[1],ov[2],ov[3]); glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(ot));
+    glActiveTexture(static_cast<GLenum>(oa));
+}
+
 static float banner_clamp01(float value) {
     return std::max(0.0f, std::min(1.0f, value));
 }
@@ -1957,6 +2028,19 @@ static bool draw_claude_flame_overlay(int surfaceH, int anchorX, int anchorY,
     if (wasCull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
     if (wasStencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
     return ok;
+}
+
+extern "C" void Shotmeter_DrawFlamePreview(int vx,int vy,int vw,int vh) {
+    if (!G.ok || !G.flameOk || vw <= 0 || vh <= 0) return;
+    const float target=0.90f*std::min(static_cast<float>(vw),static_cast<float>(vh));
+    if (!(target>2.0f) || !std::isfinite(target)) return;
+    const int surfaceH=static_cast<int>(ceilf(target/kClaudeFlameSizeFrac));
+    const float px=kClaudeFlameSizeFrac*surfaceH;
+    const float x=static_cast<float>(vx)+vw*0.5f;
+    const float y=static_cast<float>(vy)+(vh-px)*0.5f+0.20f*px;
+    const float t=static_cast<float>(monotonic_ns()%6000000000ULL)/1000000000.0f;
+    (void)draw_claude_flame_overlay(surfaceH,static_cast<int>(lroundf(x)),
+                                    static_cast<int>(lroundf(y)),0.0f,t);
 }
 
 static void draw_banner(int viewportX, int viewportY, int surfaceW, int surfaceH,
@@ -2330,14 +2414,16 @@ static void release_event_proxy(void *actor, int32_t timing, float arg0, float a
         g_last_release_signature_arg0.load(std::memory_order_relaxed) == arg0Bits &&
         g_last_release_signature_arg1.load(std::memory_order_relaxed) == arg1Bits;
     const uint64_t previousEventNs = g_last_release_signature_ns.load(std::memory_order_relaxed);
-    if (sameSignature && previousEventNs != 0 && eventNs >= previousEventNs &&
-        eventNs - previousEventNs <= 50000000ULL)
+    const bool duplicateReleaseEvent = sameSignature && previousEventNs != 0 &&
+        eventNs >= previousEventNs && eventNs - previousEventNs <= 50000000ULL;
+    if (duplicateReleaseEvent)
         g_suspected_duplicate_release_events.fetch_add(1, std::memory_order_relaxed);
     g_last_release_actor.store(actorValue, std::memory_order_relaxed);
     g_last_release_signature_timing.store(timing, std::memory_order_relaxed);
     g_last_release_signature_arg0.store(arg0Bits, std::memory_order_relaxed);
     g_last_release_signature_arg1.store(arg1Bits, std::memory_order_relaxed);
     g_last_release_signature_ns.store(eventNs, std::memory_order_relaxed);
+    if (duplicateReleaseEvent) return;
 
     const float reference = load_float(g_perfect_raw_reference_bits);
     const float result_position = clamp_progress(raw_before, reference);
@@ -2371,8 +2457,14 @@ static void release_event_proxy(void *actor, int32_t timing, float arg0, float a
 
 
 static void draw_overlay(EGLDisplay display, EGLSurface surface) {
-    if (g_plugin_enabled.load(std::memory_order_acquire) == 0) return;
-    if (!g_component || g_anchor_valid.load(std::memory_order_acquire) == 0) return;
+    if (g_plugin_enabled.load(std::memory_order_acquire) == 0) {
+        g_previous_overlay_meter_active.store(0U,std::memory_order_release);
+        return;
+    }
+    if (!g_component || g_anchor_valid.load(std::memory_order_acquire) == 0) {
+        g_previous_overlay_meter_active.store(0U,std::memory_order_release);
+        return;
+    }
     const uintptr_t tracked = *reinterpret_cast<volatile uintptr_t *>(g_component + 0x08);
     const float raw = *reinterpret_cast<volatile float *>(g_component + 0x10);
     const float animation = *reinterpret_cast<volatile float *>(g_component + 0x14);
@@ -2387,6 +2479,20 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
     g_component_timing_enum.store(component_timing, std::memory_order_relaxed);
 
     const uint64_t now = monotonic_ns();
+    const bool meterActive = tracked && state == 2 && std::isfinite(raw);
+    const bool newShotStarted = meterActive &&
+        g_previous_overlay_meter_active.exchange(1U,std::memory_order_acq_rel) == 0U;
+    if (!meterActive) g_previous_overlay_meter_active.store(0U,std::memory_order_release);
+    if (newShotStarted) {
+        g_result_until_ns.store(0,std::memory_order_release);
+        g_perfect_until_ns.store(0,std::memory_order_release);
+        g_result_started_ns.store(0,std::memory_order_release);
+        g_result_timing.store(-1,std::memory_order_release);
+        g_pending_overlay_result.store(-1,std::memory_order_release);
+        g_perfect_fire_active.store(0,std::memory_order_release);
+        CrownAnimation_Reset();
+        SwordMeter_ResetPerfectAnimation();
+    }
     const bool resultActive = tracked != 0 &&
         now <= g_result_until_ns.load(std::memory_order_acquire);
     const int32_t resultTiming = resultActive ? g_result_timing.load(std::memory_order_acquire) : -1;
@@ -2397,7 +2503,6 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
     const uint64_t resultStartForFire = g_result_started_ns.load(std::memory_order_acquire);
     const float fireElapsed = (resultStartForFire > 0 && now >= resultStartForFire)
         ? static_cast<float>(now - resultStartForFire) / 1000000000.0f : 0.0f;
-    const bool meterActive = tracked && state == 2 && std::isfinite(raw);
     if (!tracked || (!meterActive && !resultActive)) return;
 
     float progress = resultActive
@@ -2463,10 +2568,11 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
     const uint32_t selectedDesign = g_selected_design.load(std::memory_order_acquire);
     const uint32_t selectedGreenFx = g_selected_green_animation.load(std::memory_order_acquire);
     const bool overlayReady = Overlay_Initialize();
-    constexpr float kSwordHeightFrac = 0.38f;
     constexpr float kSwordDesignHeight = 520.0f;
-    const float swordAnchorScale =
-        (kSwordHeightFrac * static_cast<float>(sh)) / kSwordDesignHeight;
+    const float sharedMeterHeightPx =
+        160.0f * std::max(0.72f,std::min(1.35f,static_cast<float>(sh)/720.0f));
+    const float swordAnchorScale = sharedMeterHeightPx/kSwordDesignHeight;
+    SwordMeter_SetDisplayHeightPixels(sharedMeterHeightPx);
     const float swordAnchorX = static_cast<float>(ax) +
         (43.0f + kMeterShiftDesignX) * swordAnchorScale;
     const float swordAnchorY = static_cast<float>(ay) - 111.5f * swordAnchorScale;

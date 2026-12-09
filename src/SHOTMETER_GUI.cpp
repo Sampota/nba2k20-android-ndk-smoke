@@ -31,6 +31,12 @@
 #include <atomic>
 #include <vector>
 #include "shotmeter_plugin_api.h"
+#include "overlay_core.h"
+extern "C" void Shotmeter_PrepareGUIRenderers(void);
+extern "C" void Shotmeter_DrawHornPreview(int,int,int,int);
+extern "C" void Shotmeter_DrawFlamePreview(int,int,int,int);
+extern "C" void SwordMeter_DrawPreview(int,int,int,int);
+extern "C" void CrownAnimation_DrawPreview(int,int,int,int);
 
 // =====================================================================================
 //  CONFIG
@@ -221,146 +227,8 @@ void main() {
 }
 )";
 
-// --- horn meter (from horn_meter.cpp) ---
-static const char* FS_HORN = R"(
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-uniform vec2  uOrigin;
-uniform vec2  uDirFill, uDirCap;
-uniform vec3  uTint;
-uniform float uScale, uFill, uPulse, uFlash, uAlpha;
-
-const vec2  OUT_C = vec2(50.0, 143.0);  const float OUT_R = 136.0;
-const vec2  IN_C  = vec2(-3.0, 170.0);  const float IN_R  = 147.0;
-const vec2  CUT_P = vec2(98.0, 67.0);
-const vec2  CUT_N = vec2(-0.823, -0.57);
-
-float W;
-float cov(float x)  { return 1.0 - smoothstep(-W, W, x); }
-float dOuter(vec2 p){ return length(p - OUT_C) - OUT_R; }
-float dInner(vec2 p){ return IN_R - length(p - IN_C); }
-float dCut(vec2 p)  { return dot(p - CUT_P, CUT_N); }
-float horn(vec2 p)  { return max(max(dOuter(p), dInner(p)), dCut(p)); }
-
-void main() {
-    W = 0.8 / uScale;
-    vec2 p = (gl_FragCoord.xy - uOrigin) / uScale;
-    p.y = 319.0 - p.y;
-    vec2 c = vec2(123.5, 159.5);
-    p = c + (p - c) / (1.0 + 0.12 * uPulse);
-
-    float d = horn(p);
-    if (d > 20.0) { gl_FragColor = vec4(0.0); return; }
-
-    float a    = cov(d);
-    float body = cov(d + 3.0);
-
-    vec3 ink = vec3(0.04);
-    vec3 col = mix(ink, mix(vec3(0.20), uTint, uFlash), body);
-
-    vec2  v  = p - OUT_C;
-    float fm = cov(-(uDirFill.x * v.y - uDirFill.y * v.x));
-    col = mix(col, mix(vec3(1.0), uTint, uFlash), fm * body * step(0.001, uFill));
-
-    float cap = cov(uDirCap.x * v.y - uDirCap.y * v.x) * body;
-    col = mix(col, mix(vec3(0.25, 0.90, 0.20), uTint, uFlash), cap);
-
-    float al = a * uAlpha;
-    gl_FragColor = vec4(col * a * uAlpha, al);
-}
-)";
-
-// --- green flame (from green_flame.cpp, simplified) ---
-static const char* FS_FLAME = R"(
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
-precision mediump float;
-#endif
-uniform sampler2D uNoise;
-uniform vec2  uOrigin;
-uniform float uPx;
-uniform float uTime, uPower, uFlash, uAlpha;
-
-float tx(vec2 p) { return texture2D(uNoise, p).a; }
-float hash(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-
-void main() {
-    const float BASE = 0.20;
-    vec2  p = (gl_FragCoord.xy - uOrigin) / uPx;
-    float HF = 0.40 + 0.16 * uPower;
-    float h  = (p.y - BASE) / HF;
-    float t  = uTime;
-    float strobe = uFlash * (0.65 + 0.35 * sin(t * 40.0));
-    float flick  = 0.94 + 0.06 * sin(t * 13.0) + 0.04 * sin(t * 23.0 + 1.3);
-    float wmax   = 0.20 * (0.85 + 0.15 * uPower) * flick;
-
-    float edgeD = min(min(0.5 - abs(p.x), p.y), 1.0 - p.y);
-    float win   = smoothstep(0.0, 0.25, edgeD);
-    float g = exp(-length(vec2(p.x * 2.0, (p.y - BASE - 0.12) * 1.3)) * 4.2)
-              * (0.16 + 0.28 * uPower + 0.9 * strobe) * win;
-    vec4 res = vec4(vec3(0.10, 0.90, 0.25) * g, g);
-
-    if (abs(p.x) < wmax * 1.9 && h > -0.15 && h < 1.1) {
-        float sway = sin(t * 1.7 + h * 3.0) * 0.04 * h + (tx(vec2(t * 0.05, h * 0.7)) - 0.5) * 0.10 * h;
-        float x = p.x - sway;
-
-        float w  = wmax * pow(max(1.0 - h, 0.0), 0.9) * (0.55 + 0.45 * (1.0 - h));
-        float m  = 1.0 - smoothstep(0.35, 1.0, abs(x) / max(w, 0.005));
-        float vm = smoothstep(-0.08, 0.12, h) * (1.0 - smoothstep(0.7, 1.0, h));
-
-        vec2 q = vec2(x * 2.6, h * 1.5 - t * 0.5 * (1.0 + 0.35 * uFlash));
-        vec2 wv = vec2(tx(q * 0.55 + vec2(0.0, -t * 0.18)),
-                       tx(q * 0.55 + vec2(0.37, 0.61 - t * 0.21))) - 0.5;
-        vec2 qq = q + wv * (0.55 + 1.1 * h);
-
-        float n1 = tx(qq * 1.15);
-        float r1 = pow(1.0 - abs(n1 * 2.0 - 1.0), 3.0);
-        float n2 = tx(qq * 2.3 + vec2(3.1, 1.7));
-        float fil = r1 * 0.75 + pow(1.0 - abs(n2 * 2.0 - 1.0), 4.0) * 0.5;
-
-        float body = tx(qq * 0.8 + vec2(1.3, 4.1));
-        float d = m * vm * (0.30 * body * (1.0 - 0.5 * h) + 0.95 * fil);
-
-        float cx   = x / (wmax * 0.45);
-        float core = exp(-cx * cx) * (1.0 - smoothstep(0.05, 0.7, h)) * (0.6 + 0.4 * body) * vm;
-
-        float dens = clamp(d + core * 0.55, 0.0, 1.0);
-        float a    = smoothstep(0.04, 0.55, dens);
-
-        vec3 col = mix(vec3(0.00, 0.42, 0.10), vec3(0.12, 0.88, 0.28), smoothstep(0.05, 0.45, dens));
-        col = mix(col, vec3(0.78, 1.00, 0.80), smoothstep(0.45, 1.0, dens) * (0.7 + 0.3 * strobe));
-        col = mix(col, vec3(0.60, 0.95, 0.12), 0.35 * (1.0 - smoothstep(0.0, 0.22, h)));
-        col *= 1.0 + 0.8 * strobe;
-        res = vec4(col * a, a) + res * (1.0 - a);
-    }
-
-    float spk = clamp(uPower - 0.45, 0.0, 1.0) + uFlash;
-    for (int i = 0; i < 4; i++) {
-        float fi   = float(i);
-        float seed = hash(vec2(fi, 3.7));
-        float life = fract(t * (0.45 + 0.25 * seed) + seed * 5.0);
-        vec2  sp   = vec2((seed - 0.5) * 0.30 + sin(t * 3.0 + fi * 2.0) * 0.03 * life,
-                          BASE + 0.08 + life * (0.30 + 0.25 * uPower));
-        float s = (1.0 - smoothstep(0.0, 0.02, length(p - sp))) * (1.0 - life) * spk;
-        res += vec4(vec3(0.60, 1.00, 0.60) * s, s);
-    }
-
-    res *= smoothstep(0.0, 0.05, edgeD);
-    res.a   = min(res.a, 1.0);
-    res.rgb = min(res.rgb, vec3(1.0));
-    gl_FragColor = res * uAlpha;
-}
-)";
-
 // =====================================================================================
+//  STATE// =====================================================================================
 //  STATE
 // =====================================================================================
 
@@ -381,19 +249,9 @@ struct {
     GLint tFont = -1;
     std::vector<TextVertex> textVerts;
 
-    // horn
-    GLuint progHorn = 0;
-    GLint hOrigin = -1, hScale = -1, hFill = -1, hPulse = -1, hFlash = -1, hAlpha = -1,
-          hDirFill = -1, hDirCap = -1, hTint = -1;
-
-    // flame
-    GLuint progFlame = 0, texNoise = 0;
-    GLint fNoise = -1, fOrigin = -1, fPx = -1, fTime = -1, fPower = -1, fFlash = -1, fAlpha = -1;
-
     // frame state
     int W = 0, H = 0;
     float panelPx = 0, panelPy = 0, panelPw = 0, panelPh = 0, scale = 1.0f;
-    double lastFrameTime = 0;
 } G;
 
 // UI state
@@ -427,83 +285,9 @@ static std::atomic<int32_t> g_shotgui_init_error{0};
 // 5=GL initialization failed, 6=GUI drew successfully.
 #define SHOTGUI_LOG_TAG "ShotmeterGUIv92"
 
-// Horn animation (simplified port)
-static struct {
-    int phase = 0;   // 0=idle 1=filling 2=flashing
-    float fill = 0, flash = 0;
-    float tint[3] = {0.21f, 0.82f, 0.23f};
-} MH;
+// Touch events are forwarded by the plugin's existing native input hook.// Touch events are forwarded by the plugin's existing native input hook.
 
-// Flame animation
-static struct {
-    int phase = 0;   // 0=idle 1=playing
-    float age = 0, burst = 0, clock = 0;
-} MF;
-
-// Touch events are forwarded by the plugin's existing native input hook.
-
-static double nowSec() {
-    timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec * 1e-9;
-}
-
-// =====================================================================================
-//  NOISE TEXTURE (flame)
-// =====================================================================================
-
-static const int NOISE_SIZE = 128;
-static uint8_t g_noise[NOISE_SIZE * NOISE_SIZE];
-
-static uint32_t vhash(int cx, int cy, int g, uint32_t seed) {
-    int rx = ((cx % g) + g) % g, ry = ((cy % g) + g) % g;
-    uint32_t h = (uint32_t)rx * 374761393u + (uint32_t)ry * 668265263u + seed * 2246822519u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return h ^ (h >> 16);
-}
-static float vnoise(float x, float y, int g, uint32_t seed) {
-    float fx = x * g, fy = y * g;
-    int ix = (int)floorf(fx), iy = (int)floorf(fy);
-    float tx = fx - ix, ty = fy - iy;
-    float u = tx * tx * (3 - 2 * tx), v = ty * ty * (3 - 2 * ty);
-    float v00 = (vhash(ix,   iy,   g, seed) & 0xFFFF) / 65535.0f;
-    float v10 = (vhash(ix+1, iy,   g, seed) & 0xFFFF) / 65535.0f;
-    float v01 = (vhash(ix,   iy+1, g, seed) & 0xFFFF) / 65535.0f;
-    float v11 = (vhash(ix+1, iy+1, g, seed) & 0xFFFF) / 65535.0f;
-    float a = v00 + (v10 - v00) * u, b = v01 + (v11 - v01) * u;
-    return a + (b - a) * v;
-}
-static void bakeNoise() {
-    for (int y = 0; y < NOISE_SIZE; y++) {
-        for (int x = 0; x < NOISE_SIZE; x++) {
-            float fx = (float)x / NOISE_SIZE, fy = (float)y / NOISE_SIZE;
-            float v = 0.50f * vnoise(fx, fy, 4, 1) + 0.30f * vnoise(fx, fy, 8, 2)
-                    + 0.15f * vnoise(fx, fy, 16, 3) + 0.08f * vnoise(fx, fy, 32, 4);
-            if (v < 0) v = 0; if (v > 1) v = 1;
-            g_noise[y * NOISE_SIZE + x] = (uint8_t)(v * 255);
-        }
-    }
-}
-static void bakeFont() {
-    static uint8_t tex[FONT_TEX_W * FONT_TEX_H];
-    memset(tex, 0, sizeof(tex));
-    for (int c = 0; c < 38; c++) {
-        for (int r = 0; r < FONT_H; r++) {
-            uint8_t row = FONT_5x7[c][r];
-            for (int col = 0; col < FONT_W; col++) {
-                int bit = (row >> (4 - col)) & 1;
-                tex[r * FONT_TEX_W + c * FONT_CELL + col] = bit ? 255 : 0;
-            }
-        }
-    }
-    // upload happens in initGL
-    static bool stored = false;
-    if (!stored) stored = true;
-    // just leave it static; initGL will re-bake each context, that's fine
-    // but since it's static, it's baked once per .so load
-    (void)tex;
-}
-
-// We'll generate the font texture bytes on demand in initGL:
+// We'll generate the font texture bytes on demand in initGL:// We'll generate the font texture bytes on demand in initGL:
 static void makeFontBytes(uint8_t* out) {
     memset(out, 0, FONT_TEX_W * FONT_TEX_H * 4U);
     for (int c = 0; c < 38; c++) {
@@ -718,22 +502,6 @@ static bool initGL() {
     if (G.progText) G.tFont = glGetUniformLocation(G.progText, "uFont");
     else __android_log_print(ANDROID_LOG_WARN, SHOTGUI_LOG_TAG,
                              "Text shader unavailable; panel draws without labels");
-    G.progHorn = linkProgram(VS_QUAD, FS_HORN);
-    if (G.progHorn) {
-        G.hOrigin=glGetUniformLocation(G.progHorn,"uOrigin"); G.hScale=glGetUniformLocation(G.progHorn,"uScale");
-        G.hFill=glGetUniformLocation(G.progHorn,"uFill"); G.hPulse=glGetUniformLocation(G.progHorn,"uPulse");
-        G.hFlash=glGetUniformLocation(G.progHorn,"uFlash"); G.hAlpha=glGetUniformLocation(G.progHorn,"uAlpha");
-        G.hDirFill=glGetUniformLocation(G.progHorn,"uDirFill"); G.hDirCap=glGetUniformLocation(G.progHorn,"uDirCap");
-        G.hTint=glGetUniformLocation(G.progHorn,"uTint");
-    } else __android_log_print(ANDROID_LOG_WARN, SHOTGUI_LOG_TAG,"Horn preview shader unavailable; panel remains enabled");
-    G.progFlame = linkProgram(VS_QUAD, FS_FLAME);
-    if (G.progFlame) {
-        G.fNoise=glGetUniformLocation(G.progFlame,"uNoise"); G.fOrigin=glGetUniformLocation(G.progFlame,"uOrigin");
-        G.fPx=glGetUniformLocation(G.progFlame,"uPx"); G.fTime=glGetUniformLocation(G.progFlame,"uTime");
-        G.fPower=glGetUniformLocation(G.progFlame,"uPower"); G.fFlash=glGetUniformLocation(G.progFlame,"uFlash");
-        G.fAlpha=glGetUniformLocation(G.progFlame,"uAlpha");
-    } else __android_log_print(ANDROID_LOG_WARN, SHOTGUI_LOG_TAG,"Flame preview shader unavailable; panel remains enabled");
-
     // shared quad
     static const float quad[8] = {-1,-1, 1,-1, -1,1, 1,1};
     glGenBuffers(1, &G.vboQuad);
@@ -778,34 +546,11 @@ static bool initGL() {
         glBindVertexArray(0);
     }
 
-    // Noise texture keeps the compact single-channel format; the font atlas
-    // above uses RGBA so glyph alpha is portable across GLES drivers.
-    const GLint channelInternalFormat = G.es3 ? GL_R8 : GL_ALPHA;
-    const GLenum channelFormat = G.es3 ? GL_RED : GL_ALPHA;
-
-    // noise texture
-    bakeNoise();
-    glGenTextures(1, &G.texNoise);
-    glBindTexture(GL_TEXTURE_2D, G.texNoise);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    if (G.es3) {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_ONE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_G, GL_ONE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_ONE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_RED);
-    }
-    glTexImage2D(GL_TEXTURE_2D, 0, channelInternalFormat, NOISE_SIZE, NOISE_SIZE, 0,
-                 channelFormat, GL_UNSIGNED_BYTE, g_noise);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
     __android_log_print(ANDROID_LOG_INFO, SHOTGUI_LOG_TAG,
-                        "initGL ready rect=%u text=%u horn=%u flame=%u",
-                        G.progRect, G.progText, G.progHorn, G.progFlame);
+                        "initGL ready rect=%u text=%u",
+                        G.progRect, G.progText);
     return true;
 }
 
@@ -992,99 +737,7 @@ static void flushText() {
 }
 
 // =====================================================================================
-//  ANIMATIONS
-// =====================================================================================
-
-static void stepHorn(float dt) {
-    if (MH.phase == 1) {
-        MH.fill += dt / 1.3f;
-        if (MH.fill >= 0.9375f) { MH.fill = 0.9375f; MH.flash = 1.0f; MH.phase = 2; }
-    } else if (MH.phase == 2) {
-        MH.flash -= dt / 0.6f;
-        if (MH.flash <= 0) { MH.flash = 0; MH.phase = 0; MH.fill = 0; }
-    }
-}
-
-static void drawHornInRect(int vx, int vy, int vw, int vh) {
-    if (!G.progHorn || (MH.phase == 0 && MH.fill <= 0.001f)) return;
-
-    const float kAngBot = 1.1135f, kAngTop = -0.9931f, kWinLo = 0.900f;
-    float th = kAngBot + (kAngTop - kAngBot) * MH.fill;
-    float capTh = kAngBot + (kAngTop - kAngBot) * kWinLo;
-
-    // Scale so the horn's design box (247x319) fits in the square, centered.
-    float hs = (float)vh / 319.0f;
-    float pw = 247.0f * hs;
-    float bx = vx + (vw - pw) * 0.5f;
-    float by = vy;
-
-    glViewport(vx, vy, vw, vh);
-    glUseProgram(G.progHorn);
-    glUniform2f(G.hOrigin, bx, by);
-    glUniform1f(G.hScale, hs);
-    glUniform1f(G.hFill, MH.fill);
-    glUniform1f(G.hPulse, 0.0f);
-    glUniform1f(G.hFlash, MH.flash);
-    glUniform1f(G.hAlpha, 1.0f);
-    glUniform3f(G.hTint, MH.tint[0], MH.tint[1], MH.tint[2]);
-    glUniform2f(G.hDirFill, cosf(th), sinf(th));
-    glUniform2f(G.hDirCap, cosf(capTh), sinf(capTh));
-    if (G.es3) glBindVertexArray(G.vaoQuad);
-    else {
-        glBindBuffer(GL_ARRAY_BUFFER, G.vboQuad);
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    }
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-}
-
-static void stepFlame(float dt) {
-    if (MF.phase != 1) return;
-    MF.clock += dt;
-    MF.age += dt;
-    MF.burst -= dt / 0.6f;
-    if (MF.burst < 0) MF.burst = 0;
-    if (MF.age > 1.5f + 0.9f) MF.phase = 0;
-}
-
-static void drawFlameInRect(int vx, int vy, int vw, int vh) {
-    if (!G.progFlame || MF.phase != 1) return;
-    float hot = 1.0f;
-    if (MF.age > 1.5f) {
-        float u = (MF.age - 1.5f) / 0.9f;
-        if (u > 1) u = 1;
-        hot = 1.0f - u * u * (3.0f - 2.0f * u);
-    }
-    float power = hot + MF.burst * 0.35f;
-    float fadeIn = MF.age / 0.08f; if (fadeIn > 1) fadeIn = 1;
-    float alpha = hot * fadeIn;
-    if (power <= 0.001f || alpha <= 0.002f) return;
-
-    float fh = (float)vh;
-    float bx = vx + vw * 0.5f;
-    float by = vy;
-
-    glViewport(vx, vy, vw, vh);
-    glUseProgram(G.progFlame);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, G.texNoise);
-    glUniform1i(G.fNoise, 0);
-    glUniform2f(G.fOrigin, bx, by);
-    glUniform1f(G.fPx, fh);
-    glUniform1f(G.fTime, MF.clock);
-    glUniform1f(G.fPower, power);
-    glUniform1f(G.fFlash, MF.burst);
-    glUniform1f(G.fAlpha, alpha);
-    if (G.es3) glBindVertexArray(G.vaoQuad);
-    else {
-        glBindBuffer(GL_ARRAY_BUFFER, G.vboQuad);
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    }
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-}
-
-// =====================================================================================
+//  DRAW GUI// =====================================================================================
 //  DRAW GUI
 // =====================================================================================
 
@@ -1130,29 +783,36 @@ static void drawGUI() {
     // Status bar
     drawRoundRect(0, PANEL_H - STATUS_H, PANEL_W, STATUS_H, 0, 4, C_TITLEBAR, C_TITLEBAR, 0, C(0,0,0,0), 0, 0, 0);
 
-    // Squares (only tabs 0 and 2)
+    // Existing option boxes are the only frames. Each contains live game artwork.
     bool showSquares = (UI.tab == 0 || UI.tab == 2);
     if (showSquares) {
-        for (int i = 0; i < 2; i++) {
-            float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
-            float sy = TITLE_H + TABS_H + SQ_PAD_Y;
-            bool sel = (UI.square[UI.tab] == i);
-            Color bg = sel ? C_SQUARE_SEL : C_SQUARE;
-            Color border = sel ? C_SEL_BORDER : C_BORDER;
-            drawRoundRect(sx, sy, SQ_SIZE, SQ_SIZE, 3, 3, bg, border, 1.0f, C(0,0,0,0), 0, 0, 0);
+        for (int i = 0; i < 2; ++i) {
+            const float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
+            const float sy = TITLE_H + TABS_H + SQ_PAD_Y;
+            const bool selected = (UI.square[UI.tab] == i);
+            drawRoundRect(sx, sy, SQ_SIZE, SQ_SIZE, 3, 3,
+                          selected ? C_SQUARE_SEL : C_SQUARE,
+                          selected ? C_SEL_BORDER : C_BORDER, 1.0f,
+                          C(0,0,0,0), 0, 0, 0);
         }
-
-        // Animations in slot 1
-        float sx0 = SQ_PAD_X;
-        float sy0 = TITLE_H + TABS_H + SQ_PAD_Y;
-        int vx, vy, vw, vh;
-        designRectToViewport(sx0, sy0, SQ_SIZE, SQ_SIZE, vx, vy, vw, vh);
-
-        if (UI.tab == 0 && MH.phase != 0) drawHornInRect(vx, vy, vw, vh);
-        if (UI.tab == 2 && MF.phase == 1) drawFlameInRect(vx, vy, vw, vh);
+        for (int i = 0; i < 2; ++i) {
+            const float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
+            const float sy = TITLE_H + TABS_H + SQ_PAD_Y;
+            int vx = 0, vy = 0, vw = 0, vh = 0;
+            designRectToViewport(sx + 10.0f, sy + 5.0f,
+                                 SQ_SIZE - 20.0f, SQ_SIZE - 31.0f,
+                                 vx, vy, vw, vh);
+            if (UI.tab == 0) {
+                if (i == 0) Shotmeter_DrawHornPreview(vx, vy, vw, vh);
+                else        SwordMeter_DrawPreview(vx, vy, vw, vh);
+            } else {
+                if (i == 0) Shotmeter_DrawFlamePreview(vx, vy, vw, vh);
+                else        CrownAnimation_DrawPreview(vx, vy, vw, vh);
+            }
+        }
     }
 
-    // ========================== TEXT ==========================
+    // ========================== TEXT ==========================    // ========================== TEXT ==========================
     G.textVerts.clear();
 
     // Title
@@ -1172,54 +832,18 @@ static void drawGUI() {
                           1.5f, col, tabLabels[i]);
     }
 
-    // Every option gets a visible icon and label immediately on panel open.
-    // The animated preview may play behind the icon, but selection never hides it.
+    // Labels use this GUI's original 5x7 bitmap font.
     if (showSquares) {
-        const char* meterTags[2] = {"HORN", "SWORD"};
-        const char* fxTags[2] = {"FIRE", "CROWN"};
-        const char* meterIcons[2] = {"H", "S"};
-        const char* fxIcons[2] = {"F", "C"};
-        for (int i = 0; i < 2; i++) {
-            float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
-            float sy = TITLE_H + TABS_H + SQ_PAD_Y;
+        const char* meterLabels[2] = {"HORN", "SWORD"};
+        const char* fxLabels[2] = {"FIRE", "CROWN"};
+        for (int i = 0; i < 2; ++i) {
+            const float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
+            const float sy = TITLE_H + TABS_H + SQ_PAD_Y;
             const float cx = sx + SQ_SIZE * 0.5f;
-            const float cy = sy + SQ_SIZE * 0.5f;
-            const char* icon = (UI.tab == 0) ? meterIcons[i] : fxIcons[i];
-            const char* tag = (UI.tab == 0) ? meterTags[i] : fxTags[i];
+            const char* label = (UI.tab == 0) ? meterLabels[i] : fxLabels[i];
             const bool selected = (UI.square[UI.tab] == i);
-            const Color iconInk = selected ? C_GREEN : C_TEXT_NUM;
-            drawRoundRect(cx - 29.0f, cy - 49.0f, 58.0f, 58.0f, 10.0f, 10.0f,
-                          C(0.055f, 0.105f, 0.075f, 1.0f),
-                          selected ? C_GREEN : C_BORDER, 1.2f,
-                          C(0,0,0,0), 0, 0, 0);
-
-            if (UI.tab == 0 && i == 1) {
-                // Sword glyph: blade, crossguard, grip and pommel.
-                drawRoundRect(cx - 2.5f, cy - 43.0f, 5.0f, 31.0f, 2.0f, 2.0f,
-                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
-                drawRoundRect(cx - 17.0f, cy - 15.0f, 34.0f, 5.0f, 2.0f, 2.0f,
-                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
-                drawRoundRect(cx - 3.0f, cy - 10.0f, 6.0f, 17.0f, 2.0f, 2.0f,
-                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
-                drawRoundRect(cx - 6.0f, cy + 6.0f, 12.0f, 5.0f, 2.0f, 2.0f,
-                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
-            } else if (UI.tab == 2 && i == 1) {
-                // Crown glyph: three raised points and a jeweled lower band.
-                drawRoundRect(cx - 20.0f, cy - 26.0f, 7.0f, 22.0f, 2.0f, 2.0f,
-                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
-                drawRoundRect(cx - 3.5f, cy - 40.0f, 7.0f, 36.0f, 2.0f, 2.0f,
-                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
-                drawRoundRect(cx + 13.0f, cy - 26.0f, 7.0f, 22.0f, 2.0f, 2.0f,
-                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
-                drawRoundRect(cx - 22.0f, cy - 5.0f, 44.0f, 8.0f, 2.0f, 2.0f,
-                              iconInk, iconInk, 0, C(0,0,0,0), 0, 0, 0);
-            } else {
-                addTextCenteredXY(cx, cy - 18.0f, 5.0f, iconInk, icon);
-            }
-            addTextCenteredXY(cx, cy + 37.0f, 1.8f,
-                              selected ? C_GREEN : C_TEXT_TAG, tag);
-            if (UI.square[UI.tab] == i)
-                addTextCenteredXY(cx, sy + SQ_SIZE - 12.0f, 1.0f, C_GREEN, "SELECTED");
+            addTextCenteredXY(cx, sy + SQ_SIZE - 13.0f, 1.8f,
+                              selected ? C_GREEN : C_TEXT_TAG, label);
         }
     }
 
@@ -1362,12 +986,12 @@ extern "C" void ShotGUI_SelectTab(int i) {
 }
 extern "C" void ShotGUI_PlayHorn() {
     pthread_mutex_lock(&g_shotgui_mutex);
-    UI.tab = 0; UI.square[0] = 0; MH.phase = 1; MH.fill = 0; MH.flash = 0;
+    UI.tab = 0; UI.square[0] = 0;
     pthread_mutex_unlock(&g_shotgui_mutex);
 }
 extern "C" void ShotGUI_PlayFlame() {
     pthread_mutex_lock(&g_shotgui_mutex);
-    UI.tab = 2; UI.square[2] = 0; MF.phase = 1; MF.age = 0; MF.burst = 1.0f; MF.clock = 0;
+    UI.tab = 2; UI.square[2] = 0;
     pthread_mutex_unlock(&g_shotgui_mutex);
 }
 extern "C" bool ShotGUI_IsVisible() {
@@ -1565,14 +1189,9 @@ extern "C" void ShotGUI_Render(EGLDisplay dpy, EGLSurface surf) {
     if (G.ok) {
         G.W = cw;
         G.H = ch;
-        const double now = nowSec();
-        float dt = G.lastFrameTime ? (float)(now - G.lastFrameTime) : 0.016f;
-        G.lastFrameTime = now;
-        if (dt < 0.0f) dt = 0.0f;
-        if (dt > 0.05f) dt = 0.05f;
         if (UI.visible) {
-            stepHorn(dt);
-            stepFlame(dt);
+            Shotmeter_PrepareGUIRenderers();
+            (void)Overlay_Initialize();
             drawGUI();
         }
         if (showFpsDiagnostic) drawFpsDiagnosticHud();
