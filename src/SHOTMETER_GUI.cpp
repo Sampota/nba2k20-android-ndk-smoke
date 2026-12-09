@@ -32,6 +32,8 @@
 #include <vector>
 #include "shotmeter_plugin_api.h"
 #include "overlay_core.h"
+#include "arimo_font_atlas.h"
+extern "C" void Shotmeter_RequestAudioPreview(void);
 extern "C" void Shotmeter_PrepareGUIRenderers(void);
 extern "C" void Shotmeter_DrawHornPreview(int,int,int,int);
 extern "C" void Shotmeter_DrawFlamePreview(int,int,int,int);
@@ -129,18 +131,32 @@ static const uint8_t FONT_5x7[38][7] = {
     {0,0,0,0,0,0x0C,0x0C},                 // .
 };
 
-static int charIndex(char c) {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a';
-    if (c >= '0' && c <= '9') return 26 + c - '0';
-    if (c == ' ') return 36;
-    if (c == '.') return 37;
-    return 36;
+static constexpr float FONT_CAP_DESIGN_UNITS = 7.0f;
+static constexpr int FONT_TEX_W = static_cast<int>(kArimoBoldAtlasWidth);
+static constexpr int FONT_TEX_H = static_cast<int>(kArimoBoldAtlasHeight);
+
+static const ArimoBoldGlyph* findFontGlyph(char value) {
+    if (value >= 'a' && value <= 'z') value = static_cast<char>(value - 'a' + 'A');
+    for (uint32_t i = 0; i < kArimoBoldGlyphCount; ++i) {
+        if (kArimoBoldGlyphs[i].character == value) return &kArimoBoldGlyphs[i];
+    }
+    for (uint32_t i = 0; i < kArimoBoldGlyphCount; ++i) {
+        if (kArimoBoldGlyphs[i].character == ' ') return &kArimoBoldGlyphs[i];
+    }
+    return nullptr;
 }
 
-static const int FONT_W = 5, FONT_H = 7, FONT_CELL = 6;
-static const int FONT_TEX_W = 38 * FONT_CELL;  // 228
-static const int FONT_TEX_H = FONT_H;          // 7
+static float measureTextDesignWidth(const char* text, float charScale) {
+    if (!text) return 0.0f;
+    const float glyphScale = charScale * FONT_CAP_DESIGN_UNITS /
+                             static_cast<float>(kArimoBoldCapHeight);
+    float width = 0.0f;
+    for (const char* p = text; *p; ++p) {
+        const ArimoBoldGlyph* glyph = findFontGlyph(*p);
+        if (glyph) width += glyph->advance * glyphScale;
+    }
+    return width;
+}
 
 // =====================================================================================
 //  SHADERS
@@ -291,22 +307,48 @@ static std::atomic<int32_t> g_shotgui_init_error{0};
 
 // Touch events are forwarded by the plugin's existing native input hook.// Touch events are forwarded by the plugin's existing native input hook.
 
-// We'll generate the font texture bytes on demand in initGL:// We'll generate the font texture bytes on demand in initGL:
-static void makeFontBytes(uint8_t* out) {
-    memset(out, 0, FONT_TEX_W * FONT_TEX_H * 4U);
-    for (int c = 0; c < 38; c++) {
-        for (int r = 0; r < FONT_H; r++) {
-            uint8_t row = FONT_5x7[c][r];
-            for (int col = 0; col < FONT_W; col++) {
-                const int bit = (row >> (4 - col)) & 1;
-                const size_t p = static_cast<size_t>(r * FONT_TEX_W + c * FONT_CELL + col) * 4U;
-                out[p + 0U] = 255U;
-                out[p + 1U] = 255U;
-                out[p + 2U] = 255U;
-                out[p + 3U] = bit ? 255U : 0U;
-            }
+static int base64Value(unsigned char c) {
+    if (c >= 'A' && c <= 'Z') return static_cast<int>(c - 'A');
+    if (c >= 'a' && c <= 'z') return static_cast<int>(c - 'a') + 26;
+    if (c >= '0' && c <= '9') return static_cast<int>(c - '0') + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+static bool decodeArimoAtlas(uint8_t* out, size_t capacity) {
+    uint32_t accumulator = 0;
+    int bits = -8;
+    size_t written = 0;
+    for (const unsigned char* p =
+             reinterpret_cast<const unsigned char*>(kArimoBoldAtlasBase64); *p; ++p) {
+        if (*p == '=') break;
+        const int value = base64Value(*p);
+        if (value < 0) continue;
+        accumulator = (accumulator << 6U) | static_cast<uint32_t>(value);
+        bits += 6;
+        if (bits >= 0) {
+            if (written >= capacity) return false;
+            out[written++] = static_cast<uint8_t>((accumulator >> bits) & 0xffU);
+            bits -= 8;
         }
     }
+    return written == capacity;
+}
+
+static bool makeFontBytes(uint8_t* out) {
+    const size_t pixelCount = static_cast<size_t>(FONT_TEX_W) *
+                              static_cast<size_t>(FONT_TEX_H);
+    std::vector<uint8_t> alpha(pixelCount, 0U);
+    if (!decodeArimoAtlas(alpha.data(), alpha.size())) return false;
+    for (size_t i = 0; i < pixelCount; ++i) {
+        const size_t p = i * 4U;
+        out[p + 0U] = 255U;
+        out[p + 1U] = 255U;
+        out[p + 2U] = 255U;
+        out[p + 3U] = alpha[i];
+    }
+    return true;
 }
 
 // =====================================================================================
@@ -553,8 +595,14 @@ static bool initGL() {
     }
 
     // font texture
-    uint8_t* fbytes = new uint8_t[FONT_TEX_W * FONT_TEX_H * 4U];
-    makeFontBytes(fbytes);
+    uint8_t* fbytes = new uint8_t[static_cast<size_t>(FONT_TEX_W) *
+                                   static_cast<size_t>(FONT_TEX_H) * 4U];
+    if (!makeFontBytes(fbytes)) {
+        memset(fbytes, 0, static_cast<size_t>(FONT_TEX_W) *
+                           static_cast<size_t>(FONT_TEX_H) * 4U);
+        __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
+                            "Arimo Bold atlas decode failed");
+    }
     glGenTextures(1, &G.texFont);
     glBindTexture(GL_TEXTURE_2D, G.texFont);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -562,8 +610,8 @@ static bool initGL() {
     // this keeps glyph coverage consistent across GLES 2 and GLES 3 drivers.
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, FONT_TEX_W, FONT_TEX_H, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, fbytes);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     delete[] fbytes;
@@ -688,60 +736,55 @@ static void drawRoundRect(float dx, float dy, float dw, float dh,
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
-// Add text to the batch (design space px, py = top-left of text).
-// charScale = design units per font pixel.
+// Add proportional Arimo Bold text to the batch. dx/dy are design-space top-left.
 static void addText(float dx, float dy, float charScale, Color c, const char* str) {
-    int n = (int)strlen(str);
-    if (n == 0) return;
+    if (!str || !str[0]) return;
     float px, py;
     designToPx(dx, dy, px, py);
-    float cw = FONT_W * charScale * G.scale;
-    float ch = FONT_H * charScale * G.scale;
-    float adv = FONT_CELL * charScale * G.scale;
-    float baseY = G.H - py;  // GL y of text top
+    const float glyphScale = charScale * G.scale * FONT_CAP_DESIGN_UNITS /
+                             static_cast<float>(kArimoBoldCapHeight);
+    const float capTopGL = G.H - py;
+    float cursor = 0.0f;
 
-    for (int i = 0; i < n; i++) {
-        int ci = charIndex(str[i]);
-        if (ci == 36) continue;  // space: no quad
-        float x0 = px + i * adv;
-        float x1 = x0 + cw;
-        float y0 = baseY;
-        float y1 = baseY - ch;
-        float u0 = (float)(ci * FONT_CELL) / FONT_TEX_W;
-        float u1 = (float)(ci * FONT_CELL + FONT_W) / FONT_TEX_W;
-        float v0 = 1.0f;  // texture v increases downward? Font baked top-to-bottom.
-        float v1 = 0.0f;
-        // Rows: row 0 at top. In texture coords, v=0 is top row.
-        // We want v=0 at y1 (top of drawn text, which is screen top) and v=1 at y0.
-        // Since GL y is up and text top is at GL y0 (larger), the drawn top is at GL y0
-        // and drawn bottom at y1. v=0 (font top) should map to drawn top (y0).
-        v0 = 0.0f; v1 = 1.0f;
-        // Two independent triangles per glyph; avoids strip-joining adjacent characters.
-        G.textVerts.push_back({x0, y0, u0, v0, c.r, c.g, c.b, c.a});
-        G.textVerts.push_back({x1, y0, u1, v0, c.r, c.g, c.b, c.a});
-        G.textVerts.push_back({x0, y1, u0, v1, c.r, c.g, c.b, c.a});
-        G.textVerts.push_back({x0, y1, u0, v1, c.r, c.g, c.b, c.a});
-        G.textVerts.push_back({x1, y0, u1, v0, c.r, c.g, c.b, c.a});
-        G.textVerts.push_back({x1, y1, u1, v1, c.r, c.g, c.b, c.a});
+    for (const char* current = str; *current; ++current) {
+        const ArimoBoldGlyph* glyph = findFontGlyph(*current);
+        if (!glyph) continue;
+        if (glyph->width > 0U && glyph->height > 0U) {
+            const float x0 = px + cursor + glyph->bearing_x * glyphScale;
+            const float x1 = x0 + static_cast<float>(glyph->width) * glyphScale;
+            const float y0 = capTopGL - glyph->top_offset * glyphScale;
+            const float y1 = y0 - static_cast<float>(glyph->height) * glyphScale;
+            const float u0 = static_cast<float>(glyph->x) / FONT_TEX_W;
+            const float u1 = static_cast<float>(glyph->x + glyph->width) / FONT_TEX_W;
+            const float v0 = static_cast<float>(glyph->y) / FONT_TEX_H;
+            const float v1 = static_cast<float>(glyph->y + glyph->height) / FONT_TEX_H;
+
+            // Two independent triangles per glyph avoid strip-joining adjacent letters.
+            G.textVerts.push_back({x0, y0, u0, v0, c.r, c.g, c.b, c.a});
+            G.textVerts.push_back({x1, y0, u1, v0, c.r, c.g, c.b, c.a});
+            G.textVerts.push_back({x0, y1, u0, v1, c.r, c.g, c.b, c.a});
+            G.textVerts.push_back({x0, y1, u0, v1, c.r, c.g, c.b, c.a});
+            G.textVerts.push_back({x1, y0, u1, v0, c.r, c.g, c.b, c.a});
+            G.textVerts.push_back({x1, y1, u1, v1, c.r, c.g, c.b, c.a});
+        }
+        cursor += glyph->advance * glyphScale;
     }
 }
 
-// Add text horizontally centered at design x.
+// Add text horizontally centered at design x using proportional glyph advances.
 static void addTextCentered(float dcx, float dy, float charScale, Color c, const char* str) {
-    int n = (int)strlen(str);
-    float totalW = (n * FONT_CELL - 1) * charScale;
+    const float totalW = measureTextDesignWidth(str, charScale);
     addText(dcx - totalW * 0.5f, dy, charScale, c, str);
 }
 
 // Add text with its center on design y (top-left y computed).
 static void addTextCenteredY(float dx, float dcy, float charScale, Color c, const char* str) {
-    float totalH = FONT_H * charScale;
+    const float totalH = FONT_CAP_DESIGN_UNITS * charScale;
     addText(dx, dcy - totalH * 0.5f, charScale, c, str);
 }
 static void addTextCenteredXY(float dcx, float dcy, float charScale, Color c, const char* str) {
-    int n = (int)strlen(str);
-    float totalW = (n * FONT_CELL - 1) * charScale;
-    float totalH = FONT_H * charScale;
+    const float totalW = measureTextDesignWidth(str, charScale);
+    const float totalH = FONT_CAP_DESIGN_UNITS * charScale;
     addText(dcx - totalW * 0.5f, dcy - totalH * 0.5f, charScale, c, str);
 }
 
@@ -911,7 +954,7 @@ static void drawGUI() {
             drawRoundRect(14.0f + 10.0f, oy_i + (optH - 12.0f) * 0.5f, 12, 12, 6, 6,
                           sel ? C_GREEN : C(0.09f, 0.09f, 0.10f, 1.0f), dotC, 1.0f,
                           C(0,0,0,0), 0, 0, 0);
-            addText(14.0f + 30.0f, oy_i + (optH - FONT_H * 2.0f) * 0.5f,
+            addText(14.0f + 30.0f, oy_i + (optH - FONT_CAP_DESIGN_UNITS * 2.0f) * 0.5f,
                     2.0f, sel ? C(0.878f, 0.910f, 0.886f, 1.0f) : C(0.784f, 0.784f, 0.808f, 1.0f),
                     sfxLabels[i]);
         }
@@ -923,7 +966,7 @@ static void drawGUI() {
     if (UI.tab == 1) st = "AUDIO OPTIONS";
     addTextCenteredY(10.0f, PANEL_H - STATUS_H * 0.5f, 1.5f, C_TEXT_DIM, st);
     // Version right-aligned
-    float versionX = PANEL_W - 10.0f - (4 * FONT_CELL - 1) * 1.5f;
+    float versionX = PANEL_W - 10.0f - measureTextDesignWidth("V1.0", 1.5f);
     addTextCenteredY(versionX, PANEL_H - STATUS_H * 0.5f, 1.5f, C_TEXT_DIM, "V1.0");
 
     flushText();
