@@ -417,3 +417,54 @@ The next build must address all four reported v95.1 issues:
 4. GUI labels/text render visibly.
 
 No fix is implemented or built by this documentation entry. Keep these visual fixes as the next update's acceptance criteria, ahead of the planned jumpshot miss-SFX feature. Continue using exactly two libraries; the GUI renderer and Crown work remain in the existing project libraries, and miss-SFX behavior is planned for `libshotmeter.so`.
+
+
+## 19. v95.2 Crown + GUI text fix build (2026-12-09)
+
+### Source commits on `pot-mod-v94-5-row-primary-fix`
+- Crown source: `dee6784b6581ed17ddf706f55985eafad6f48e1d4`
+- GUI text source: `57e68a4d068b23f6ddf706f55962698718010597`
+- Workflow artifact label: `af02ee5efbc2b39acaafea307291b9bccd692a1e`
+
+### Crown source changes — `src/crown_animation.cpp`
+- Reduced gameplay `kCrownWidthFrac` from 0.12 to 0.048 screen-height fraction. The Green Flame renderer uses a 0.12 square viewport, while the visible bright flame body is about 40% of that box; Crown now targets that visible footprint rather than the full transparent square.
+- Reduced the Crown GUI preview target by the same 0.40 visible-body ratio.
+- Removed the rear-rim bead row (40 beads), identified as the remaining candidate for the unwanted horizontal line.
+- Removed the rectangular viewport-based glow fade and final alpha mask. The halo now fades according to distance from the Crown silhouette; output alpha is no longer multiplied by a rectangular viewport mask.
+
+### GUI text source changes — `src/SHOTMETER_GUI.cpp`
+- Confirmed source-level coordinate mismatch: `addText()` emits surface-pixel coordinates, but the previous `VS_TEXT` wrote those pixel coordinates directly into `gl_Position`, which expects normalized clip coordinates.
+- Added `uScreenSize` and pixel-to-clip conversion in `VS_TEXT`.
+- Validate `uFont` and `uScreenSize` uniform locations before accepting the text program; flush now checks the dimensions and locations.
+- Added a one-time log for the first submitted text batch.
+
+### CI and artifact
+- GitHub Actions run: `48331426270`
+- Workflow: POT MOD in-place main ELF injection objects
+- Result: success, including ARM64 configure/build, main-host object checks, plugin ABI inspection, and artifact upload.
+- Artifact: `pot-mod-v95.2-crown-gui-text-fixes-arm64`
+- Artifact SHA-256: `8a7419c7dbb40219848144ec19396283be59a0f8e3e1608ab32b6824d9a3a376`
+- Artifact contained three main-host injection objects, the v91-v94 plugin variants, and the in-place injection script. It was not, by itself, the final two-library package.
+
+### Final two-library replacement pair assembled and statically checked
+The exact original clean main ELF was materialized from the user's Library and verified before injection:
+- Clean input size: 46,350,512 bytes
+- Clean input SHA-256: `f0b31d2050700e3d49ba53b0c6a1ce4896137e07e77b7aeed2066ebbf1de4d09`
+
+The in-place injection script was executed with the CI-built host objects and AArch64 linker; it emitted:
+- `libnba2k20_clean_opt.so`: 46,411,360 bytes; SHA-256 `07559b810c1206aaeaa246ae9dbd80aa0df0ae2f8ef2bf5c33faaa809fff0906`
+- `libshotmeter.so` (built plugin variant `libshotmeter-v94.so`): 1,349,968 bytes; SHA-256 `b337d0488ef474e6b3acba774cc9c679145804bb2133bff526467289a1fa1762`
+
+Static checks:
+- Both files are ELF64 AArch64 shared objects.
+- Main SONAME remains `libnba_clean_opt.so`; the main `DT_NEEDED` list was checked against the clean input and is unchanged.
+- Plugin SONAME is `libshotmeter.so`; required plugin exports were present.
+- Pair ZIP contains exactly the two ARM64 libraries in `lib/arm64-v8a/` plus a build report; ZIP CRC check passed.
+- Pair ZIP SHA-256: `d507d9a751e37e661584ac6554e57ec4dcaa6a3bffca6b5e2873dc50e1e872c4`
+
+### Validation boundary
+The source fixes, ARM64 build, in-place main ELF injection, ELF/SONAME/dependency checks, and ZIP integrity check are complete. The user has not yet installed/tested this v95.2 pair. Crown size, remaining line, rectangular boundary, and GUI text visibility are therefore **not yet confirmed fixed in gameplay/menu**. No new third library was created. Miss SFX remains a separate later feature and has not been added to this pair.
+
+### Deliverables
+- Pair archive: `POT_MOD_v95.2_CROWN_GUI_TEXT_FIXES_ARM64_PAIR.zip`
+- Individual replacement files: `libnba2k20_clean_opt_v95.2.so` and `libshotmeter_v95.2.so`
