@@ -2040,7 +2040,10 @@ extern "C" void Shotmeter_DrawFlamePreview(int vx,int vy,int vw,int vh) {
     const float px=kClaudeFlameSizeFrac*surfaceH;
     const float x=static_cast<float>(vx)+vw*0.5f;
     const float y=static_cast<float>(vy)+(vh-px)*0.5f+0.20f*px;
-    const float t=static_cast<float>(monotonic_ns()%6000000000ULL)/1000000000.0f;
+    // Keep the preview clock inside the flame's live interval (0.08..1.33s)
+    // so the selection artwork never goes blank during menu browsing.
+    const float t=0.08f + fmodf(
+        static_cast<float>(monotonic_ns()%10000000000ULL)/1000000000.0f, 1.25f);
     (void)draw_claude_flame_overlay(surfaceH,static_cast<int>(lroundf(x)),
                                     static_cast<int>(lroundf(y)),0.0f,t);
 }
