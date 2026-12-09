@@ -56,9 +56,9 @@ extern "C" void ShotGUI_SetRuntimeDiagnostics(int32_t row_hit_hook,
 
 // v67 CI output-path verification was corrected in the companion workflow.
 #if defined(SHOTMETER_BUILD_V94)
-#define LOG_TAG "ShotmeterDobbyV945"
-#define SHOTMETER_BUILD_LABEL "v94.5"
-#define DIAG_NAME "shotmeter.dobby-v94.5-row-primary-input-fix"
+#define LOG_TAG "ShotmeterDobbyV946"
+#define SHOTMETER_BUILD_LABEL "v94.6"
+#define DIAG_NAME "shotmeter.dobby-v94.6-cell-primary-handoff-fix"
 #elif defined(SHOTMETER_BUILD_V93)
 #define LOG_TAG "ShotmeterDobbyV93"
 #define SHOTMETER_BUILD_LABEL "v93"
@@ -166,6 +166,8 @@ static OptionsRowMousePrimaryFn g_original_options_row_mouse_primary = nullptr;
 static int g_options_row_mouse_primary_hook_code = -999;
 static std::atomic<uint32_t> g_shotmeter_row_primary_calls{0};
 static std::atomic<uint32_t> g_shotmeter_row_primary_matches{0};
+static std::atomic<uint32_t> g_shotmeter_cell_primary_matches{0};
+static std::atomic<uintptr_t> g_shotmeter_pending_value_cell{0};
 static std::atomic<uint32_t> g_shotmeter_row_hits_forced{0};
 static std::atomic<uint32_t> g_shotmeter_middle_value_taps{0};
 static std::atomic<int32_t> g_shotmeter_last_gui_open_status{-999};
@@ -679,6 +681,32 @@ static void options_toggle_cell_mouse_primary_proxy(
     g_shotmeter_toggle_cell_primary_calls.fetch_add(1U, std::memory_order_relaxed);
     const OptionsToggleCellMousePrimaryFn original =
         g_original_options_toggle_cell_mouse_primary;
+
+    // MouseHit has already identified the SHOTMETER OPTIONS_ROW and cached
+    // that row's value-cell pointer. The game dispatches the tap to
+    // OPTIONS_TOGGLE_CELL::MousePrimary, not OPTIONS_ROW::MousePrimary.
+    const uintptr_t cell_address = reinterpret_cast<uintptr_t>(cell);
+    uintptr_t expected_cell = cell_address;
+    const bool matched_pending_row_hit = cell && process &&
+        g_shotmeter_pending_value_cell.compare_exchange_strong(
+            expected_cell, 0U, std::memory_order_acq_rel, std::memory_order_acquire);
+    if (matched_pending_row_hit) {
+        const uint32_t matches =
+            g_shotmeter_cell_primary_matches.fetch_add(1U, std::memory_order_relaxed) + 1U;
+        if (!toggle_arrow_hit(cell, x, y)) {
+            const uint32_t count =
+                g_shotmeter_middle_value_taps.fetch_add(1U, std::memory_order_relaxed) + 1U;
+            const int32_t status = shotmeter_plugin_open_customization();
+            g_shotmeter_last_gui_open_status.store(status, std::memory_order_release);
+            if (status == SHOTMETER_PLUGIN_OK) {
+                if (count == 1U || (count % 100U) == 0U)
+                    LOGI("SHOTMETER cell-primary handoff matched pending row-hit value cell; count=%u matches=%u",
+                         count, matches);
+                return; // middle value opens GUI; arrow taps still use stock behavior
+            }
+            LOGE("SHOTMETER cell-primary value tap could not open customization: %d", status);
+        }
+    }
     if (original) original(cell, process, x, y, primary);
 }
 
@@ -727,6 +755,15 @@ static bool options_row_mouse_hit_proxy(void *row, void *process,
         return stockHit;
     if (!shotmeter_row_contains_point(row, x, y))
         return false;
+
+    // The row owns the value cell at +0x10. Save its identity here so the
+    // active cell-primary callback can recognize the center-value tap.
+    uintptr_t value_cell = 0;
+    memcpy(&value_cell, static_cast<const uint8_t *>(row) + 0x10U,
+           sizeof(value_cell));
+    if (value_cell == 0U)
+        return false;
+    g_shotmeter_pending_value_cell.store(value_cell, std::memory_order_release);
 
     const uint32_t count =
         g_shotmeter_row_hits_forced.fetch_add(1U, std::memory_order_relaxed) + 1U;
@@ -3203,9 +3240,10 @@ static void draw_v94_diagnostic_hud(EGLDisplay display, EGLSurface surface, uint
              g_shotmeter_row_primary_matches.load(std::memory_order_relaxed));
     custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 6.0f, scale, tw, th,
                        0.78f, 0.88f, 0.96f, 1.0f);
-    snprintf(line, sizeof(line), "CELLPRI %s CALLS %u",
+    snprintf(line, sizeof(line), "CELLPRI %s CALLS %u MATCH %u",
              hook_state(g_options_toggle_cell_mouse_primary_hook_code),
-             g_shotmeter_toggle_cell_primary_calls.load(std::memory_order_relaxed));
+             g_shotmeter_toggle_cell_primary_calls.load(std::memory_order_relaxed),
+             g_shotmeter_cell_primary_matches.load(std::memory_order_relaxed));
     custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 7.0f, scale, tw, th,
                        0.78f, 0.88f, 0.96f, 1.0f);
     custom_ui_draw_batch(vertices, width, height);
