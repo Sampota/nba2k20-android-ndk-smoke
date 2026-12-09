@@ -83,7 +83,6 @@ static const float kShrinkTime  = 0.35f;     // shrink and fade out
 static const float kStartZoom   = 0.35f;     // size it starts from (1 = normal size)
 static const float kShrinkTo    = 0.55f;     // size it shrinks down to at the end
 static const float kSpinSpeed   = 5.0f;      // radians per second (5.0 = about 0.8 turns per second)
-static const float kShineEvery  = 0.70f;     // seconds between shine sweeps
 
 // =====================================================================================
 //  SHADER
@@ -105,7 +104,6 @@ uniform float uZoom;                   // size of the crown: 1 = normal
 uniform float uSpin;                   // spin angle in radians
 uniform float uGlow;                   // green glow strength 0..1
 uniform float uFlash;                  // bright flash 1 -> 0 at the start
-uniform float uShine;                  // position of the shine band (-5 = off)
 uniform float uTime;                   // seconds into the animation, for the twinkle
 uniform float uAlpha;                  // overall fade
 
@@ -171,6 +169,17 @@ void layer(inout vec3 col, inout float a, float d, vec3 fill, float ow) {
     col = mix(col, EDGE, cov(d));
     col = mix(col, fill, cov(d + ow));
     a = max(a, cov(d));
+}
+// Paint a detail only inside its parent shape. A distance sentinel is not safe here:
+// the antialias width is several design units at gameplay scale, so a small positive
+// sentinel can still produce visible coverage across the full quad.
+void layerMasked(inout vec3 col, inout float a, float d, vec3 fill, float ow, float mask) {
+    float parent = clamp(mask, 0.0, 1.0);
+    float outline = cov(d) * parent;
+    float face = cov(d + ow) * parent;
+    col = mix(col, EDGE, outline);
+    col = mix(col, fill, face);
+    a = max(a, outline);
 }
 // beads along an elliptical arc of the rim at height yc: side +1 = front arc, -1 = back arc.
 // N beads around the whole ring, so the spin moves them. Returns the distance to the nearest bead.
@@ -271,7 +280,7 @@ void main() {
             float dy  = p.y - (YT + RY * cs2 + HB * 0.60);
             float dSt = length(vec2(dx / max(cs2, 0.3), dy)) - 4.6;
             float hiS = exp(-length(vec2(dx / max(cs2, 0.3) + 1.5, dy + 1.6)) / 2.6);
-            layer(col, a, mix(1.0, dSt, inWall), ramp(0.55 + 0.45 * hiS), 0.9);
+            layerMasked(col, a, dSt, ramp(0.55 + 0.45 * hiS), 0.9, inWall);
         }
         // a medallion under every spike: ring plus a gem
         {
@@ -282,23 +291,26 @@ void main() {
             vec2  m   = vec2(dx / max(cs2, 0.3), p.y - (YT + RY * cs2 + 15.0));
             float dMed = length(m) - 12.0;
             float hiM  = exp(-length(m + vec2(3.0, 3.5)) / 6.0);
-            layer(col, a, mix(1.0, dMed, inWall), ramp(0.32 + 0.30 * diff + 0.10 * hiM), 1.2);
-            layer(col, a, mix(1.0, length(m) - 7.0, inWall), ramp(0.18 + 0.60 * hiM), 1.0);
+            layerMasked(col, a, dMed, ramp(0.32 + 0.30 * diff + 0.10 * hiM), 1.2, inWall);
+            layerMasked(col, a, length(m) - 7.0, ramp(0.18 + 0.60 * hiM), 1.0, inWall);
         }
     }
 
-    // ---- shine, flash, glow ----
-    float bq    = ((p.x * 0.75 - p.y * 0.65) / 200.0 - uShine) / 0.09;
-    float band  = uShine > -2.0 ? exp(-bq * bq) : 0.0;                          // diagonal shiny band sweeping across
-    float shine = band * uGlow;
-    vec3  cc    = mix(col, vec3(0.92, 1.00, 0.95), shine * 0.80);
-    cc += GREEN * uFlash * 0.55;                                                // flash at the start
+    // ---- shape-derived flash and glow ----
+    // The highlight is radial/pulsing rather than a diagonal sweep across the viewport.
+    // Flash blooms beyond the crown silhouette like the Green Flame's outer glow.
     float haloDist = max(dAll, 0.0);
-    float halo  = exp(-haloDist / 16.0) * uGlow * 0.70 *
-                  (1.0 - smoothstep(30.0, 42.0, haloDist));                      // shape-distance fade; no rectangular edge
-    float inner = a * 0.10 * uGlow;                                             // faint green sheen on the crown
-    vec3  fxc   = GREEN * (halo + inner) + vec3(0.60, 1.00, 0.65) * glints * uGlow * 0.55;
-    float fxa   = clamp(halo + inner + glints * uGlow * 0.45, 0.0, 1.0);
+    float haloFade = 1.0 - smoothstep(36.0, 76.0, haloDist);
+    float pulse = 0.82 + 0.18 * sin(uTime * 6.5);
+    float haloCore = exp(-haloDist / 26.0) * uGlow * 0.78 * pulse * haloFade;
+    float flashHalo = exp(-haloDist / 43.0) * uFlash * 0.95 * haloFade;
+    float halo = clamp(haloCore + flashHalo, 0.0, 1.0);
+    float inner = a * 0.16 * uGlow;
+    vec3  cc = mix(col, LIGHT, uGlow * 0.10 * pulse);
+    cc += GREEN * uFlash * 0.45;
+    vec3  fxc = GREEN * (halo + inner) +
+                vec3(0.60, 1.00, 0.65) * glints * uGlow * 0.55;
+    float fxa = clamp(halo + inner + glints * uGlow * 0.45, 0.0, 1.0);
 
     vec3  rgb = cc * a;
     rgb += fxc * (1.0 - 0.5 * a);
@@ -315,7 +327,7 @@ void main() {
 static struct {
     GLuint prog = 0;
     GLint uOrigin = -1, uScale = -1, uZoom = -1, uSpin = -1, uGlow = -1, uFlash = -1,
-          uShine = -1, uTime = -1, uAlpha = -1;
+          uTime = -1, uAlpha = -1;
 } G;
 
 static struct {
@@ -347,8 +359,7 @@ static float clamp01(float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); 
 static float totalTime() { return kAppearTime + kHoldTime + kShrinkTime; }
 
 // Fills in the zoom, fade, glow, flash and shine for time t (seconds since the shot).
-static void animValues(float t, float* zoom, float* alpha, float* glow, float* flash, float* shine) {
-    *shine = -5.0f;
+static void animValues(float t, float* zoom, float* alpha, float* glow, float* flash) {
     if (t < kAppearTime) {                                   // expand in, with a small overshoot
         float u = t / kAppearTime;
         *zoom  = kStartZoom + (1.0f - kStartZoom) * easeOutBack(u);
@@ -361,8 +372,6 @@ static void animValues(float t, float* zoom, float* alpha, float* glow, float* f
         *alpha = 1.0f;
         *glow  = 0.85f + 0.15f * sinf(v * 9.0f);
         *flash = 0.0f;
-        float sp = fmodf(v, kShineEvery) / kShineEvery;      // a new shine sweep every kShineEvery seconds
-        *shine = -0.8f + 1.6f * sp;
     } else {                                                 // shrink and fade out
         float u = clamp01((t - kAppearTime - kHoldTime) / kShrinkTime);
         float s = u * u * (3.0f - 2.0f * u);
@@ -386,7 +395,6 @@ static bool crownInit() {
     G.uSpin   = glGetUniformLocation(G.prog, "uSpin");
     G.uGlow   = glGetUniformLocation(G.prog, "uGlow");
     G.uFlash  = glGetUniformLocation(G.prog, "uFlash");
-    G.uShine  = glGetUniformLocation(G.prog, "uShine");
     G.uTime   = glGetUniformLocation(G.prog, "uTime");
     G.uAlpha  = glGetUniformLocation(G.prog, "uAlpha");
     return true;
@@ -409,8 +417,8 @@ static void crownDraw(int W, int H) {
     if (!C.enabled || C.animT < 0.0f) return;                // zero cost while it is not playing
 
     float t = C.animT;
-    float zoom, alpha, glow, flash, shine;
-    animValues(t, &zoom, &alpha, &glow, &flash, &shine);
+    float zoom, alpha, glow, flash;
+    animValues(t, &zoom, &alpha, &glow, &flash);
     float spin = kSpinSpeed * t;
 
     // Anchor to the projected player head, not the meter center. The head
@@ -433,7 +441,6 @@ static void crownDraw(int W, int H) {
     glUniform1f(G.uSpin, spin);
     glUniform1f(G.uGlow, glow);
     glUniform1f(G.uFlash, flash);
-    glUniform1f(G.uShine, shine);
     glUniform1f(G.uTime, t);
     glUniform1f(G.uAlpha, alpha);
     Overlay_BindQuad();
@@ -483,8 +490,8 @@ extern "C" void CrownAnimation_DrawPreview(int vx,int vy,int vw,int vh) {
     const float cycle = totalTime();
     float t = fmodf(crownPreviewClockSeconds(), cycle);
     if (!isfinite(t) || t < 0.0f) t = 0.0f;
-    float zoom = 1.0f, alpha = 1.0f, glow = 1.0f, flash = 0.0f, shine = -5.0f;
-    animValues(t, &zoom, &alpha, &glow, &flash, &shine);
+    float zoom = 1.0f, alpha = 1.0f, glow = 1.0f, flash = 0.0f;
+    animValues(t, &zoom, &alpha, &glow, &flash);
 
     glEnable(GL_BLEND);
     glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
@@ -502,7 +509,6 @@ extern "C" void CrownAnimation_DrawPreview(int vx,int vy,int vw,int vh) {
     glUniform1f(G.uSpin, kSpinSpeed * t);
     glUniform1f(G.uGlow, glow);
     glUniform1f(G.uFlash, flash);
-    glUniform1f(G.uShine, shine);
     glUniform1f(G.uTime, t);
     glUniform1f(G.uAlpha, alpha);
     Overlay_BindQuad();
