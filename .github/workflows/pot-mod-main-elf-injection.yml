@@ -112,7 +112,7 @@ jobs:
           readelf --dyn-syms --wide "$PLUGIN_V94" | grep -F "shotmeter_plugin_get_fps_mode"
           strings "$PLUGIN_V94" | grep -F "ShotmeterDobbyV945"
            strings "$PLUGIN_V94" | grep -F "_ZN11OPTIONS_ROW12MousePrimaryEP16PROCESS_INSTANCEff"
-           strings "$PLUGIN_V94" | grep -F "row-primary value-tap hook installed"
+           strings "$PLUGIN_V94" | grep -F "direct value-tap hook installed"
           strings "$PLUGIN_V94" | grep -F "TargetFramerate_Get"
           readelf -d "$PLUGIN_V94"
 
