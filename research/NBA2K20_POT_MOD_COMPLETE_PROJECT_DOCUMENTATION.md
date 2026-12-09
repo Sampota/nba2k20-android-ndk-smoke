@@ -147,6 +147,7 @@ Do not silently drop or replace these requirements.
 ### Crown visual and animation
 - [ ] Remove the two horizontal green lines visible during the Crown animation.
 - [ ] Remove the visible square/rectangular edge around the Crown; retain clean transparent edges and correct blending.
+- [ ] Make Crown the same displayed size as Green Flame in gameplay and the GUI preview; match the visible scale without stretching or distorting the Crown artwork.
 - [ ] Make Crown preview size match Green Flame preview size.
 - [ ] Ensure Crown is anchored above the player's head.
 - [ ] Only trigger Crown for the correct selected effect and valid activation condition.
