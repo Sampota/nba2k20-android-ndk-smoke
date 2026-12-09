@@ -2697,7 +2697,6 @@ static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
         g_customization_open.load(std::memory_order_acquire) != 0 &&
         ShotGUI_IsVisible();
     // Release build: keep the diagnostic HUD off the gameplay surface.
-    const bool fps_diagnostic_visible = false;
 
     // Keep the gameplay meter alive while the customization panel is open.
     // The GUI renderer saves/restores the GL state it changes, so it can be
