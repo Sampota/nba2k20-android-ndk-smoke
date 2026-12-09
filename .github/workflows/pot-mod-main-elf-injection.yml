@@ -131,7 +131,7 @@ jobs:
       - name: Upload in-place injection inputs
         uses: actions/upload-artifact@v4
         with:
-          name: pot-mod-v95.2-crown-gui-text-fixes-arm64
+          name: pot-mod-v95.3-crown-font-audio-preview-arm64
           path: |
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_native_menu_host.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_inject_objects.dir/src/pot_mod_shotmeter_loader.cpp.o
@@ -141,4 +141,7 @@ jobs:
             build-android/libshotmeter-v93.so
             build-android/libshotmeter-v94.so
             tools/inject_pot_mod_into_main_elf.py
+            src/arimo_font_atlas.h
+            tools/generate_arimo_font_atlas.py
+            tools/licenses/Arimo-OFL-1.1.txt
           if-no-files-found: error
