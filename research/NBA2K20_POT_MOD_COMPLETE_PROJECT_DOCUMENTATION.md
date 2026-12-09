@@ -529,3 +529,26 @@ Checks:
 
 ### Validation boundary
 The source changes, font generation, CI ARM64 build, in-place injection, ELF/SONAME/dependency/export checks, and ZIP integrity check are complete. The user has not yet installed/tested this v95.3 pair. Crown transparency/glow, diagonal-streak removal, new font appearance, SFX preview playback, and diagnostic-HUD removal still require on-device confirmation.
+
+
+## 21. v95.3 working baseline preserved + shot/miss SFX plan (2026-12-10)
+
+### Stable backup
+- Created source backup branch: `backup/v95.3-working-2026-12-10`
+- Branch points directly to tested v95.3 source commit: `8708de91d919e70cd67f823d0138f038faf2644c`
+- This is a source-history backup. The known-good v95.3 two-library ZIP remains the corresponding binary backup; do not overwrite it with future builds.
+- The user's latest on-device report: v95.3 is working well; only requested future UI change is to slightly reduce GUI text-label size. Do not change that until the user asks.
+
+### Shot-and-miss SFX documentation
+- Added `research/SHOT_AND_MISS_SFX_IMPLEMENTATION_PLAN.md`.
+- It records the user-supplied reverse-engineering addresses, the proposed user-controlled-jumpshot-only filter, difficulty-independent hook hypothesis across Rookie/Pro/All-Star/Superstar/Hall of Fame, airball/rim-contact classification, one-sound-per-shot state machine, and validation gates.
+- The plan explicitly forbids changes to shot chance, roll, make/miss probability, difficulty, forced-outcome flags, and physics.
+- It also preserves the two-library architecture; no third runtime library.
+- No shot/miss gameplay hooks or sound triggers have been implemented in this documentation update.
+
+### Requested MP3 filenames
+The repository files were located and read as base64 without altering their content:
+- `Open src/fahh-pump.mp3` (blob `770aa10866b1eae2f53cf443c1f62dc5faf0cb52`) is the airball sound; requested filename is `Open src/fahh.mp3`.
+- `Open src/brick-on-metal-sound-effect12.mp3` (blob `962e180506ddc116b317d64fd1422e3b88f4c24b`) is the rim/backboard miss sound; requested filename is `Open src/brick.mp3`.
+
+The filenames have not yet been moved/renamed in the repository. The binary data is unchanged; the rename is pending a repository-tree move operation. No audio transcoding or asset-content edit is intended.
