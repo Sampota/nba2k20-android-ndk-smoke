@@ -25,6 +25,18 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Generate smooth Arial-compatible Arimo Bold GUI atlas
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-croscore
+          python -m pip install --disable-pip-version-check Pillow==10.4.0
+          FONT="$(find /usr/share/fonts -type f -name 'Arimo-Bold.ttf' -print -quit)"
+          test -n "$FONT"
+          test -s "$FONT"
+          python tools/generate_arimo_font_atlas.py --font "$FONT" --output "src/arimo_font_atlas.h"
+          grep -F "kArimoBoldAtlasWidth" src/arimo_font_atlas.h
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
