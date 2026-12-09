@@ -70,14 +70,16 @@
  */
 
 #include <math.h>
+#include <time.h>
 #include "overlay_core.h"
 #include "horn_common.h"
 
 // --- settings ---
-static const float kCrownWidthFrac = 0.12f;  // crown width (about 210 design units) relative to screen height
-static const float kAppearTime  = 0.30f;     // expand in
-static const float kHoldTime    = 1.50f;     // spin, glow and shine
-static const float kShrinkTime  = 0.40f;     // shrink and fade out
+static const float kCrownWidthFrac = 0.12f;  // match the Green Flame visible width relative to screen height
+static const float kCrownVisibleWidth = 190.0f; // visible crown silhouette width in design units
+static const float kAppearTime  = 0.25f;     // expand in
+static const float kHoldTime    = 1.10f;     // bounded spin, glow and shine
+static const float kShrinkTime  = 0.35f;     // shrink and fade out
 static const float kStartZoom   = 0.35f;     // size it starts from (1 = normal size)
 static const float kShrinkTo    = 0.55f;     // size it shrinks down to at the end
 static const float kSpinSpeed   = 5.0f;      // radians per second (5.0 = about 0.8 turns per second)
@@ -221,7 +223,8 @@ void main() {
     vec2 q = (gl_FragCoord.xy - uOrigin) / uScale;          // pixel -> design space
     q.y = -q.y;
     vec2 p = q / uZoom;                                     // undo the crown's size
-    if (abs(p.x) > 145.0 || p.y < -135.0 || p.y > 115.0) { gl_FragColor = vec4(0.0); return; }
+    // Do not hard-cut the shader to an inner rectangle. The final alpha mask below
+    // provides a soft transparent fade at the viewport boundary instead.
 
     vec3  col = EDGE;
     float a = 0.0, dAll = 1000.0, glints = 0.0;
@@ -258,11 +261,7 @@ void main() {
         layer(col, a, dWall, ramp(0.20 + 0.62 * diff - 0.14 * vg) + LIGHT * spec * 0.55, 1.8);
 
         float inWall = cov(dWall + 1.0) * step(abs(p.x), 0.985 * R);
-        float hi, cs, dB1;
-        dB1 = beads(p, YT, 1.0, 40.0, 3.0, hi, cs);                // beads along the top edge
-        layer(col, a, dB1, ramp(0.40 + 0.55 * hi), 0.9);
-        dB1 = beads(p, YT + HB, 1.0, 40.0, 3.0, hi, cs);           // beads along the bottom edge
-        layer(col, a, dB1, ramp(0.40 + 0.55 * hi), 0.9);
+        // The two horizontal bead trims were removed; keep the band, studs and medallions clean.
 
         // round studs halfway down the band (10 around the ring)
         {
@@ -418,7 +417,7 @@ static void crownDraw(int W, int H) {
     // anchor is updated every gameplay frame using the game's camera projection.
     float headX = kCenterX * W, headY = (1.0f - kCenterY) * H;
     (void)Overlay_GetPlayerHeadAnchor(&headX, &headY);
-    float s   = kCrownWidthFrac * H / 210.0f;                // pixels per design unit
+    float s   = kCrownWidthFrac * H / kCrownVisibleWidth;   // same visible width as the gameplay Green Flame
     float cx  = headX;
     float cy  = headY + 0.045f * H;                          // sit just above the head
     float mx  = 165.0f * s, myT = 145.0f * s, myB = 120.0f * s;   // keep the drawing area on screen
@@ -441,24 +440,85 @@ static void crownDraw(int W, int H) {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
+static float crownPreviewClockSeconds() {
+    timespec ts{};
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0.0f;
+    return static_cast<float>(ts.tv_sec) + static_cast<float>(ts.tv_nsec) * 1.0e-9f;
+}
+
 extern "C" void CrownAnimation_DrawPreview(int vx,int vy,int vw,int vh) {
-    if(!G.prog || vw<=0 || vh<=0)return;
-    const float sc=fminf(static_cast<float>(vw)/330.0f,static_cast<float>(vh)/265.0f);
-    if(!(sc>0.0f))return;
-    const float cx=static_cast<float>(vx)+vw*0.5f,cy=static_cast<float>(vy)+vh*0.5f;
-    GLint op=0,ov[4]={0,0,0,0},ob=0,ova=0;
-    glGetIntegerv(GL_CURRENT_PROGRAM,&op);glGetIntegerv(GL_VIEWPORT,ov);
-    glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&ob);glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&ova);
-    glEnable(GL_BLEND);glBlendEquationSeparate(GL_FUNC_ADD,GL_FUNC_ADD);
-    glBlendFuncSeparate(GL_ONE,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
-    glDisable(GL_DEPTH_TEST);glDisable(GL_SCISSOR_TEST);glDisable(GL_CULL_FACE);glDisable(GL_STENCIL_TEST);
-    glViewport(vx,vy,vw,vh);glUseProgram(G.prog);
-    glUniform2f(G.uOrigin,cx,cy);glUniform1f(G.uScale,sc);glUniform1f(G.uZoom,1.0f);
-    glUniform1f(G.uSpin,0.45f);glUniform1f(G.uGlow,0.86f);glUniform1f(G.uFlash,0.0f);
-    glUniform1f(G.uShine,0.20f);glUniform1f(G.uTime,0.5f);glUniform1f(G.uAlpha,1.0f);
-    Overlay_BindQuad();glDrawArrays(GL_TRIANGLE_STRIP,0,4);
-    glBindVertexArray(static_cast<GLuint>(ova));glBindBuffer(GL_ARRAY_BUFFER,static_cast<GLuint>(ob));
-    glUseProgram(static_cast<GLuint>(op));glViewport(ov[0],ov[1],ov[2],ov[3]);
+    if (!G.prog || vw <= 0 || vh <= 0) return;
+
+    // Match the Flame preview's 90%-of-card visible footprint, rather than
+    // sizing the Crown by its larger transparent drawing viewport.
+    const float target = 0.90f * fminf(static_cast<float>(vw), static_cast<float>(vh));
+    const float sc = target / kCrownVisibleWidth;
+    if (!(sc > 0.0f) || !isfinite(sc)) return;
+    const float cx = static_cast<float>(vx) + vw * 0.5f;
+    const float cy = static_cast<float>(vy) + vh * 0.5f;
+
+    GLint op = 0, ov[4] = {0,0,0,0}, ob = 0, ova = 0;
+    GLint srcRgb = GL_ONE, dstRgb = GL_ZERO, srcA = GL_ONE, dstA = GL_ZERO;
+    GLint eqRgb = GL_FUNC_ADD, eqA = GL_FUNC_ADD;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &op);
+    glGetIntegerv(GL_VIEWPORT, ov);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &ob);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &ova);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &srcRgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &dstRgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &srcA);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &dstA);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &eqRgb);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &eqA);
+
+    const GLboolean wasBlend = glIsEnabled(GL_BLEND);
+    const GLboolean wasDepth = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean wasScissor = glIsEnabled(GL_SCISSOR_TEST);
+    const GLboolean wasCull = glIsEnabled(GL_CULL_FACE);
+    const GLboolean wasStencil = glIsEnabled(GL_STENCIL_TEST);
+
+    // Preview animation is evaluated only while the GUI calls this renderer.
+    // No timer thread or background preview loop is created.
+    const float cycle = totalTime();
+    float t = fmodf(crownPreviewClockSeconds(), cycle);
+    if (!isfinite(t) || t < 0.0f) t = 0.0f;
+    float zoom = 1.0f, alpha = 1.0f, glow = 1.0f, flash = 0.0f, shine = -5.0f;
+    animValues(t, &zoom, &alpha, &glow, &flash, &shine);
+
+    glEnable(GL_BLEND);
+    glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+    glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA,
+                        GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_STENCIL_TEST);
+    glViewport(vx, vy, vw, vh);
+    glUseProgram(G.prog);
+    glUniform2f(G.uOrigin, cx, cy);
+    glUniform1f(G.uScale, sc);
+    glUniform1f(G.uZoom, zoom);
+    glUniform1f(G.uSpin, kSpinSpeed * t);
+    glUniform1f(G.uGlow, glow);
+    glUniform1f(G.uFlash, flash);
+    glUniform1f(G.uShine, shine);
+    glUniform1f(G.uTime, t);
+    glUniform1f(G.uAlpha, alpha);
+    Overlay_BindQuad();
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    glBindVertexArray(static_cast<GLuint>(ova));
+    glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(ob));
+    glUseProgram(static_cast<GLuint>(op));
+    glViewport(ov[0], ov[1], ov[2], ov[3]);
+    glBlendEquationSeparate(static_cast<GLenum>(eqRgb), static_cast<GLenum>(eqA));
+    glBlendFuncSeparate(static_cast<GLenum>(srcRgb), static_cast<GLenum>(dstRgb),
+                        static_cast<GLenum>(srcA), static_cast<GLenum>(dstA));
+    if (wasBlend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+    if (wasDepth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    if (wasScissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    if (wasCull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+    if (wasStencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
 }
 
 // Registers the crown with the core when this file is part of the build. It draws after the
