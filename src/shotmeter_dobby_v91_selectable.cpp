@@ -31,6 +31,8 @@
 
 // Supplied SHOTMETER_GUI.cpp, compiled into this plugin and rendered from the
 // existing eglSwapBuffers hook. No duplicate EGL or Android input hooks.
+static uint64_t monotonic_ns(void);
+
 extern "C" void ShotGUI_Render(EGLDisplay display, EGLSurface surface);
 extern "C" void ShotGUI_OnTap(float screen_x, float screen_y);
 extern "C" void ShotGUI_SetVisible(bool visible);

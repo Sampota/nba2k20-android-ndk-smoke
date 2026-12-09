@@ -937,13 +937,11 @@ static void shotgui_on_tap_locked(float screenX, float screenY) {
                                                    static_cast<uint32_t>(i)) != SHOTMETER_PLUGIN_OK)
                     return;
                 UI.square[0] = i;
-                if (i == 0) { MH.phase = 1; MH.fill = 0; MH.flash = 0; }
             } else {
                 if (shotmeter_plugin_set_selection(SHOTMETER_PLUGIN_CATEGORY_GREEN_ANIMATION,
                                                    static_cast<uint32_t>(i)) != SHOTMETER_PLUGIN_OK)
                     return;
                 UI.square[2] = i;
-                if (i == 0) { MF.phase = 1; MF.age = 0; MF.burst = 1.0f; MF.clock = 0; }
             }
             return;
         }
