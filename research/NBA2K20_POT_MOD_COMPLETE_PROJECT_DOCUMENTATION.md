@@ -1,0 +1,269 @@
+# NBA 2K20 Mobile POT MOD — Master Project Documentation
+
+**Document status:** Living project handoff  
+**Last updated:** 2026-12-09  
+**Repository:** `Sampota/nba2k20-android-ndk-smoke`  
+**Target package:** `com.t2ksports.nba2k20and` (user-reported game build 98.0.2)  
+**Target ABI:** `arm64-v8a`
+
+> This master file consolidates the available project history and current decisions. It does not replace the dated research handoffs, source files, CI logs, or device test evidence. Where a detail is based on user-reported gameplay rather than independently reproduced evidence, it is labelled as such.
+
+## 1. Project goal
+
+Build a native NBA 2K20 Mobile shotmeter modification with a selectable meter/effect GUI, timing feedback, optional FPS selection, and carefully controlled visual/audio effects.
+
+The user's delivery constraints:
+- Android phone only; MT Manager is used to replace native libraries and rebuild/sign the APK.
+- No desktop workflow, no second phone, and no injector-based installation workflow.
+- Preferred final APK modification is replacement of exactly two ARM64 libraries in `lib/arm64-v8a/`:
+  1. `libnba2k20_clean_opt.so`
+  2. `libshotmeter.so`
+- Do not deliver extra injector libraries, scripts, object files, or Termux steps as a substitute for the requested ready-to-replace pair.
+- Never describe a pair as ready unless both exact files exist, are verified, and match the stated build.
+
+## 2. Repository and historical engineering baseline
+
+Repository: https://github.com/Sampota/nba2k20-android-ndk-smoke
+
+The repository README documents an earlier engineering baseline: Android NDK 30.0.16248370, ABI arm64-v8a, Android API floor 21, CMake 4.0.2, and ShadowHook v2.0.1 for earlier probe work. The README explicitly warns that isolated smoke-test builds do not prove compatibility with the game.
+
+The research directory contains dated handoffs, including:
+- `research/NBA2K20_MOBILE_SHOTMETER_UPDATED_2026-11-20_v26.md`
+- successive dated v27–v40 handoffs (and potentially later files)
+- the README points to the v39 handoff as an engineering checkpoint.
+
+The original investigation included:
+- APK and manifest/native-library inspection.
+- ARM64 ELF metadata, SONAME, Build ID, exports, dependencies, and NativeActivity/JNI entry-point analysis.
+- Read-only shotmeter telemetry hooks, followed by Dobby-based runtime hook experiments.
+- Android 15 / API 35 and non-rooted-device constraints.
+- The need to preserve the original game library rather than overwrite it in place.
+
+**Important repository status distinction:** the current default-branch README is an earlier engineering description and is not a complete description of all later user-reported POT MOD builds. This master file records the later project handoff, but does not imply every later build/source change is already present on the default branch.
+
+## 3. Target game and native library facts
+
+User-reported target:
+- Package: `com.t2ksports.nba2k20and`
+- Game/APK version label: `98.0.2`
+- Main original ARM64 library observed in prior investigation: `libnba2k20_clean_opt.so`
+- Original main-library SHA-256 recorded during investigation:
+  `f0b31d2050700e3d49ba53b0c6a1ce4896137e07e77b7aeed2066ebbf1de4d09`
+
+The original-library hash is a preservation reference, not a claim that every later package contains that exact file. Verify hashes from the actual candidate files before packaging.
+
+Previously observed installed ARM64 libraries included:
+- `libclonehook.so`
+- `libfmod.so`
+- `libclonehook64.so`
+- `libnba2k20_clean_opt.so`
+- `libshaderhook.so`
+
+The user does not want an OBB-path modification project.
+
+## 4. Intended two-library architecture
+
+The intended delivery architecture is:
+- **`libnba2k20_clean_opt.so`** — main game integration: loader/entry integration, native menu integration, game hooks, FPS selector, and coordination with the plugin.
+- **`libshotmeter.so`** — shotmeter designs, effects, GUI content/rendering, and related plugin behavior.
+
+No third custom runtime library is desired.
+
+A candidate pair must be validated as a matched pair. The plugin alone is not sufficient if the main-library integration/loader side is absent. Do not pass an injection-input archive or plugin-only artifact off as the ready-to-replace pair.
+
+## 5. Shotmeter features and interaction decisions
+
+### Meter and effect choices
+The project has discussed:
+- Horn meter
+- Sword meter
+- Green Flame effect
+- Crown effect
+
+The GUI is intended to let the user select meter and green-effect styles. The user's visual requirement is to use the actual design/artwork and rendering logic already present in the C++ source (`.cpp`), not newly invented decorative icons.
+
+### GUI behavior
+The intended interaction includes:
+- A `SHOTMETER` row with OFF/ON arrows.
+- Tapping the middle ON/OFF value opens customization.
+- Arrow taps continue to toggle ON/OFF.
+- A labelled CLOSE control closes the GUI.
+- The working GUI-opening/input fix must be preserved while changing presentation.
+
+### Timing and feedback
+Prior engineering notes and user tests refer to timing categories such as Excellent, Slightly Late, Very Late, and Slightly Early. Historical hook telemetry included shot-release callbacks, timing enum observations, threshold/timing-bound callbacks, and drawing callbacks. Those observations do not by themselves prove the existence of an accurate make/miss prediction or a shot-quality probability field.
+
+## 6. Historical build and test notes
+
+The project has gone through many iterations. The following is a condensed handoff from prior project notes and user reports, not a complete commit-by-commit changelog.
+
+### Earlier hook and meter work
+- Earlier ShadowHook initialization encountered error 12 / linker-mod initialization failure on the Android 15 target.
+- Dobby was adopted for later single-plugin diagnostic experiments.
+- v39-era notes recorded read-only callback observations and timing classifications.
+- v40-era notes recorded shot-release, classifier, threshold, and timing-bound callback activity.
+- Later iterations progressed through meter rendering, player/head projection, self-tests, and GUI work.
+
+### v93 rollback reference
+Previously recorded rollback reference:
+- Commit: `eab403c5b4ab2e7fbae113c096d0107dab700f5f`
+- GitHub Actions run: `47855081183`
+- v93 plugin SHA-256:
+  `49341de3b8f08a5d8ef94d5ce8ef430951836f3a9ac8ff111a42b4883bafa569`
+- The v93 main library was reported byte-identical to v92 main library.
+- v93 was reported to fix double-Back crash, touch passthrough, and Back navigation.
+
+### v94-era user testing
+User-reported observations across v94.1–v94.5 included:
+- Gameplay Horn, Fire, and audio functioning in one test while GUI was absent.
+- Diagnostic panel iterations used to track GUI frames, touch hits, tap callbacks, renderer callbacks, and initialization status.
+- A row-primary input approach was developed to make the SHOTMETER row open the customization UI when the middle value is tapped while preserving arrow behavior.
+- v94.5 package in Library was described as plugin plus injection inputs, not a verified ready-to-replace pair. Do not confuse that archive with a finished two-library deliverable.
+
+### v95-era user-reported state
+The user later reported that the GUI was working and asked for visual redesign and animation fixes. Subsequent assistant claims of v95/v95.1 build completion were not independently verified in the current handoff. Treat the current working build/version and exact file hashes as **unverified until checked against the actual artifacts and device**.
+
+User's current reported state: GUI opens/works, but GUI text labels remain missing and visual corrections remain outstanding.
+
+## 7. Prepared next-upgrade checklist — preserve all items
+
+Do not silently drop or replace these requirements.
+
+### GUI text and layout
+- [ ] Restore all GUI text labels; they must visibly render.
+- [ ] Use the same font/text-rendering implementation already defined in the GUI `.cpp`.
+- [ ] Keep the existing selection boxes.
+- [ ] Remove the newly invented icons.
+- [ ] Remove the extra inner boxes added around those icons.
+- [ ] Render the actual meter/effect C++ designs as the visual previews inside the existing selection boxes.
+- [ ] Animate the previews using the same animation-rendering approach as the Green Flame GUI preview the user liked.
+- [ ] Show preview artwork without requiring an extra tap to make the icon appear.
+
+### Meter sizing and design
+- [ ] Use the original Horn and Sword artwork from the `.cpp`.
+- [ ] Make Sword's displayed gameplay size match Horn's overall displayed size without distorting the source artwork/proportions.
+- [ ] Keep the original Green Flame design/animation from the source.
+
+### Crown visual and animation
+- [ ] Remove the two horizontal green lines visible during the Crown animation.
+- [ ] Remove the visible square/rectangular edge around the Crown; retain clean transparent edges and correct blending.
+- [ ] Make Crown preview size match Green Flame preview size.
+- [ ] Ensure Crown is anchored above the player's head.
+- [ ] Only trigger Crown for the correct selected effect and valid activation condition.
+- [ ] Shorten/appropriately bound the Crown animation lifetime.
+- [ ] Reset/cancel the previous Crown animation when a new shot begins, so a previous green-shot animation does not remain visible during a later shot.
+- [ ] Avoid stale or duplicated effect events.
+
+### Rendering and performance
+- [ ] When the GUI closes, stop GUI preview animation updates/rendering immediately.
+- [ ] Do not keep preview animation frames running in the background while the GUI is closed.
+- [ ] Resume preview rendering only when the GUI opens.
+- [ ] Avoid per-frame/per-shot allocations where possible.
+- [ ] Prevent duplicate animation instances, stale callbacks, and accumulating textures/resources.
+- [ ] Verify repeated-shot behavior, including a 100-shot stress test.
+- [ ] Compare gameplay FPS with GUI open and closed.
+- [ ] Keep the temporary top-left diagnostic panel only for validation; remove it after the GUI and effects are confirmed.
+
+## 8. Proposed feature: jumpshot-only miss SFX
+
+The user has uploaded two sound files to the repository's `Open src/` folder:
+- `fahh-pump.mp3` — intended for an airball.
+- `brick-on-metal-sound-effect12.mp3` — intended for a missed shot that contacts the rim or backboard.
+
+Required behavior:
+- Airball on a confirmed missed **jumpshot**: play the FAHH sound.
+- Rim/backboard contact followed by a confirmed missed **jumpshot**: play the BRICK sound.
+- Made basket: no miss sound.
+- Layups: no miss SFX.
+- Dunks: no miss SFX.
+- Floater/other non-jumpshot attempts: do not add shotmeter or these miss SFX unless separately requested.
+- Play at most one sound per shot attempt.
+- Wait for enough outcome information to distinguish an airball from a later rim/backboard contact.
+- Preload/reuse audio resources; do not load files or allocate audio objects on every frame.
+- Avoid overlapping/stale sounds across rapid consecutive attempts.
+
+Implementation is **not yet confirmed**. First identify reliable game signals for shot type, rim/backboard collision, and final basket/miss result. A release event alone cannot classify an airball or brick. Prefer the game's existing audio path if suitable. Do not claim accurate classification until validated in gameplay.
+
+## 9. Proposed feature: shot-success probability / calculator
+
+The user wants to explore whether the mod can estimate whether a jumpshot will go in, without making Excellent timing overpowered.
+
+Potential inputs to investigate:
+- Release timing quality.
+- Defender distance / coverage / contest level.
+- Shooter attributes.
+- Shot distance and location.
+- Stamina/adrenaline or other relevant game state, if actually exposed.
+- Shot type, while keeping the shotmeter feature scoped to jumpshots.
+
+Important distinction:
+- Timing quality is not the same as make probability.
+- Predicted make probability is not the actual result.
+- A high-probability shot can still miss due to the game's outcome resolution, rim interaction, or other factors.
+- Do not treat Excellent timing as a guaranteed make unless the target game's actual mechanics prove that behavior.
+
+**Initial scope decision:** prediction-only, not altering the game's shooting probability or forcing makes/misses. Calibrate against real gameplay data before displaying numerical percentages.
+
+### NBA 2K27 search result supplied by the user
+The user supplied a Google summary describing NBA 2K27's green-window and contest behavior: pure-green timing, patch changes, contest shrinking/altering the window, and layup/floater green-or-miss behavior.
+
+This is **NBA 2K27 information**, not verified NBA 2K20 Mobile documentation. It is a research lead only. Do not assume those mechanics or patch behaviors apply to this NBA 2K20 Mobile target. The user explicitly does **not** want the shotmeter extended to layups or floaters; keep the meter feature jumpshot-focused.
+
+### Unknowns to resolve before implementation
+- Whether the NBA 2K20 Mobile main library exposes defender distance or contest percentage.
+- Whether it exposes a make-probability/shot-quality calculation.
+- Whether an Excellent release is guaranteed to score, or only affects a probability/window.
+- Whether the actual result is decided at release or later in the ball/hoop simulation.
+- Whether useful game signals can be observed without modifying core game mechanics.
+
+No investigation was requested at the time this feature was proposed. Do not imply these symbols or values have already been found.
+
+## 10. FPS selector
+
+A separate FPS menu was planned:
+- `FPS UNLOCK` selector options: Default / 60 / 90.
+- User's device was reported to support 60/90 Hz.
+- A temporary FPS counter was used for diagnostics and should be removed after validation.
+
+Do not claim that selecting a cap guarantees the game will sustain that FPS; validate actual device/game behavior.
+
+## 11. Validation and release checklist
+
+Before calling a build ready:
+- [ ] Confirm exact source commit and build workflow/run.
+- [ ] Confirm both output files exist and are ARM64 ELF shared libraries.
+- [ ] Verify SONAME, dependencies, required exports, and loader integration.
+- [ ] Verify the main library and plugin are a matched pair.
+- [ ] Record SHA-256 for both exact output files.
+- [ ] Confirm original clean game-library preservation requirement is respected.
+- [ ] Confirm APK packaging instructions require only the two intended replacements.
+- [ ] Test startup and gameplay on the user's actual target device.
+- [ ] Test GUI open, text, selections, close, and reopening.
+- [ ] Test all meter/effect combinations.
+- [ ] Test ordinary, Excellent, non-green, and consecutive shots.
+- [ ] Test layups and dunks to ensure jumpshot-only SFX do not trigger.
+- [ ] Test 100 repeated shots and inspect for duplicated effects/audio or performance degradation.
+- [ ] Remove diagnostics only after successful validation.
+- [ ] Label untested items as untested; never infer device validation from CI success.
+
+## 12. User workflow and communication requirements
+
+- User is working from an Android phone and uses MT Manager for APK library replacement/rebuild/signing.
+- Provide concise, direct instructions; avoid repeating steps or asking for screenshots unnecessarily.
+- Do not ask the user to use a desktop, second phone, injector, or Termux workflow as the default solution.
+- User wants only the two ready-to-replace `.so` files when requesting a build.
+- Never fabricate a file, sandbox link, build hash, CI result, or gameplay test.
+- Clearly distinguish: source change, CI build, artifact verification, APK installation, and actual gameplay validation.
+- Keep the prepared next-upgrade checklist intact between handoffs.
+
+## 13. Immediate project state / next handoff
+
+As of this document:
+- The project has a long history of native-library investigation and shotmeter development documented in dated research handoffs.
+- The user reports that the GUI opens, but its text labels are still missing.
+- The GUI/Crown/preview/performance checklist in Section 7 is the next visual upgrade scope.
+- Jumpshot-only airball/brick SFX and prediction-only shot-success estimation are proposed features, not implemented/verified features.
+- Defender coverage, collision signals, final shot outcome signals, and probability calculations remain unconfirmed.
+- The NBA 2K27 green-window description supplied by the user must not be treated as proof of NBA 2K20 Mobile behavior.
+
+**Continue by reading this master document together with the latest dated research handoff and checking the actual current source/artifacts before changing code.**
