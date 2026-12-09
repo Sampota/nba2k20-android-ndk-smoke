@@ -74,7 +74,7 @@
 #include "horn_common.h"
 
 // --- settings ---
-static const float kCrownWidthFrac = 0.15f;  // crown width (about 210 design units) relative to screen height
+static const float kCrownWidthFrac = 0.12f;  // crown width (about 210 design units) relative to screen height
 static const float kAppearTime  = 0.30f;     // expand in
 static const float kHoldTime    = 1.50f;     // spin, glow and shine
 static const float kShrinkTime  = 0.40f;     // shrink and fade out
@@ -329,7 +329,7 @@ static struct {
 // =====================================================================================
 
 // Turn the crown on or off.
-extern "C" void CrownAnimation_SetEnabled(bool v) { C.enabled = v; }
+extern "C" void CrownAnimation_SetEnabled(bool v) { C.enabled = v; if (!v) C.animT = -1.0f; }
 
 // =====================================================================================
 //  ANIMATION
@@ -409,13 +409,13 @@ static void crownDraw(int W, int H) {
     animValues(t, &zoom, &alpha, &glow, &flash, &shine);
     float spin = kSpinSpeed * t;
 
-    // placement: relative to the meter center, like the banner (offsets are in meter heights)
-    float hPx = kHeightFrac * H;
+    // Anchor to the projected player head, not the meter center. The head
+    // anchor is updated every gameplay frame using the game's camera projection.
+    float headX = kCenterX * W, headY = (1.0f - kCenterY) * H;
+    (void)Overlay_GetPlayerHeadAnchor(&headX, &headY);
     float s   = kCrownWidthFrac * H / 210.0f;                // pixels per design unit
-    float meterX = kCenterX * W, meterY = (1.0f - kCenterY) * H;
-    (void)Overlay_GetMeterAnchor(&meterX, &meterY);
-    float cx  = meterX + kCrownDX * hPx;
-    float cy  = meterY - kCrownDY * hPx;      // GL y goes up
+    float cx  = headX;
+    float cy  = headY + 0.045f * H;                          // sit just above the head
     float mx  = 165.0f * s, myT = 145.0f * s, myB = 120.0f * s;   // keep the drawing area on screen
     if (cx < mx) cx = mx;                    if (cx > W - mx) cx = W - mx;
     if (cy > H - myT) cy = H - myT;          if (cy < myB) cy = myB;
