@@ -2696,19 +2696,15 @@ static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
     const bool customization_open =
         g_customization_open.load(std::memory_order_acquire) != 0 &&
         ShotGUI_IsVisible();
-#if defined(SHOTMETER_BUILD_V94)
-    static uint32_t liveFps = 0U;
-    const bool fps_diagnostic_visible = true;
-#else
+    // Release build: keep the diagnostic HUD off the gameplay surface.
     const bool fps_diagnostic_visible = false;
-#endif
 
     // Keep the gameplay meter alive while the customization panel is open.
     // The GUI renderer saves/restores the GL state it changes, so it can be
     // drawn last without replacing the game's normal frame or shotmeter draw.
     draw_overlay(display, surface);
 
-    if (customization_open || fps_diagnostic_visible) {
+    if (customization_open) {
         EGLint width = 0, height = 0;
         if (display != EGL_NO_DISPLAY && surface != EGL_NO_SURFACE &&
             eglQuerySurface(display, surface, EGL_WIDTH, &width) == EGL_TRUE &&
@@ -2727,20 +2723,7 @@ static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
             g_customization_open.load(std::memory_order_relaxed),
             ShotGUI_GetRenderStatus());
         ShotGUI_Render(display, surface);
-#if defined(SHOTMETER_BUILD_V94)
-        // Draw diagnostics through the existing custom-ui GL path, not the
-        // ShotGUI renderer being diagnosed. This makes GUI init/tap failures visible.
-        draw_v94_diagnostic_hud(display, surface, liveFps);
-        if (swapCallNumber == 1U || (swapCallNumber % 300U) == 0U) {
-            LOGI("V94_DIAG swap_calls=%u swap_hook=%d row_hook=%d cell_hook=%d "
-                 "touch_hook=%d fps_hook=%d fps_calls=%u gui_open=%u gui_status=%d gui_frames=%u",
-                 swapCallNumber, g_swap_code, g_options_row_mouse_hit_hook_code,
-                 g_options_toggle_cell_mouse_primary_hook_code, g_touch_event_hook_code,
-                 g_fps_hook_code, g_fps_hook_calls.load(std::memory_order_relaxed),
-                 g_customization_open.load(std::memory_order_relaxed),
-                 ShotGUI_GetRenderStatus(), ShotGUI_GetRenderCount());
-        }
-#endif
+        // Runtime diagnostics are retained in logcat only; no debug HUD overlays gameplay.
         const uint32_t frame = customization_open
             ? g_gui_swap_frames.fetch_add(1, std::memory_order_relaxed) + 1U : 0U;
         if (customization_open && (frame == 1U || (frame % 300U) == 0U)) {
@@ -2756,15 +2739,7 @@ static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
     }
     const EGLBoolean swapResult =
         g_original_swap ? g_original_swap(display, surface) : EGL_FALSE;
-#if defined(SHOTMETER_BUILD_V94)
-    // Count only successfully presented EGL swaps, then publish the sample for
-    // the next frame's HUD draw. Failed swaps must not inflate the diagnostic.
-    if (swapResult == EGL_TRUE) {
-        const uint32_t sampledFps = update_live_fps_counter();
-        if (sampledFps != 0U) liveFps = sampledFps;
-    }
-    ShotGUI_SetFpsDiagnostic(true, liveFps);
-#endif
+    (void)swapCallNumber;
     return swapResult;
 }
 
