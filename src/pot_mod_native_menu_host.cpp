@@ -72,7 +72,13 @@ static uint8_t *g_pot_mod_toggle_interface = nullptr;
 static uint8_t *g_pot_mod_fps_toggle_interface = nullptr;
 alignas(16) static uint8_t g_pot_mod_localize_object[kDynamicLocalizeObjectBytes]{};
 alignas(16) static uint8_t g_shotmeter_localize_object[kDynamicLocalizeObjectBytes]{};
-alignas(16) static uint8_t g_fps_localize_object[kDynamicLocalizeObjectBytes]{};
+// VCLOCALIZE_DYNAMIC::Add stores exactly one CRC/text pair at +0x88/+0x18.
+ // Give each FPS label/value its own registered node; adding several strings
+ // to one object silently overwrites the previous pair.
+alignas(16) static uint8_t g_fps_unlock_localize_object[kDynamicLocalizeObjectBytes]{};
+alignas(16) static uint8_t g_fps_default_localize_object[kDynamicLocalizeObjectBytes]{};
+alignas(16) static uint8_t g_fps_60_localize_object[kDynamicLocalizeObjectBytes]{};
+alignas(16) static uint8_t g_fps_90_localize_object[kDynamicLocalizeObjectBytes]{};
 static_assert(sizeof(char16_t) == 2U, "The game localization API requires 16-bit UTF-16 code units");
 static const char16_t g_pot_mod_localize_text[] = u"POT MOD";
 static const char16_t g_shotmeter_localize_text[] = u"SHOTMETER";
@@ -188,12 +194,20 @@ static bool install_native_dynamic_localization(void) {
         return false;
     }
 
-    construct(g_fps_localize_object);
-    register_object(g_fps_localize_object);
-    if (!add_text(g_fps_localize_object, kFpsUnlockRowNameCrc, g_fps_unlock_localize_text) ||
-        !add_text(g_fps_localize_object, kFpsDefaultValueCrc, g_fps_default_localize_text) ||
-        !add_text(g_fps_localize_object, kFps60ValueCrc, g_fps_60_localize_text) ||
-        !add_text(g_fps_localize_object, kFps90ValueCrc, g_fps_90_localize_text)) {
+    const auto register_text = [&](uint8_t *object, uint32_t crc,
+                                   const char16_t *text) -> bool {
+        construct(object);
+        register_object(object);
+        return add_text(object, crc, text);
+    };
+    if (!register_text(g_fps_unlock_localize_object, kFpsUnlockRowNameCrc,
+                       g_fps_unlock_localize_text) ||
+        !register_text(g_fps_default_localize_object, kFpsDefaultValueCrc,
+                       g_fps_default_localize_text) ||
+        !register_text(g_fps_60_localize_object, kFps60ValueCrc,
+                       g_fps_60_localize_text) ||
+        !register_text(g_fps_90_localize_object, kFps90ValueCrc,
+                       g_fps_90_localize_text)) {
         g_localization_install_state.store(3U, std::memory_order_release);
         return false;
     }
