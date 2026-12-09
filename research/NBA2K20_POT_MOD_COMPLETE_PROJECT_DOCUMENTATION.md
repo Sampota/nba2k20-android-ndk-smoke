@@ -395,3 +395,25 @@ The user supplied an in-game screenshot from testing the v95.1 pair. The Crown i
 
 ### Validation status
 These are user-confirmed on-device visual defects. No fix has yet been implemented or built for them. The screenshot confirms the Crown renders in gameplay; it does not establish that the miss-SFX feature has been implemented or tested.
+
+
+## 18. v95.1 on-device GUI text test feedback (2026-12-09)
+
+The user reports that GUI text is still not visible in the v95.1 on-device test, despite the source-level GLSL ES 1.00 fallback added in commit `2272d2b3541226df001d914dd327ac7c723f63`. The fallback therefore did not resolve the observed runtime issue.
+
+### Required next GUI text investigation
+- Trace the complete GUI text path: font atlas/bitmap data availability, text vertex generation, buffer upload, shader compile and link status, attribute/uniform locations, draw call execution, and final blend/scissor/viewport state.
+- Capture and expose meaningful shader compile/link logs and GL error/status diagnostics rather than silently falling back.
+- Confirm whether the GUI text draw call is reached and whether it emits visible fragments; distinguish missing draw calls, invalid shader/program state, bad geometry/UVs, texture binding/sampler issues, and alpha/blend/color issues.
+- Verify the correct GLES version/context is active and that the selected shader source matches that context.
+- Fix the root cause while preserving existing GUI layout, labels, and controls. Do not replace text with invented icons or remove labels as a workaround.
+- Test GUI text visibility on-device after rebuilding; compilation or static shader inspection alone is not sufficient.
+
+### Next-update acceptance criteria
+The next build must address all four reported v95.1 issues:
+1. Crown visible size matches Green Flame in gameplay.
+2. Remaining single horizontal line is removed.
+3. Rectangular box around Crown animation is eliminated.
+4. GUI labels/text render visibly.
+
+No fix is implemented or built by this documentation entry. Keep these visual fixes as the next update's acceptance criteria, ahead of the planned jumpshot miss-SFX feature. Continue using exactly two libraries; the GUI renderer and Crown work remain in the existing project libraries, and miss-SFX behavior is planned for `libshotmeter.so`.
