@@ -1003,8 +1003,10 @@ static void shotgui_on_tap_locked(float screenX, float screenY) {
             float oy_i = oy + i * (optH + optGap);
             if (hitDesign(dx, dy, 14.0f, oy_i, optW, optH)) {
                 if (i == 0 &&
-                    shotmeter_plugin_set_selection(SHOTMETER_PLUGIN_CATEGORY_AUDIO, 0U) == SHOTMETER_PLUGIN_OK)
+                    shotmeter_plugin_set_selection(SHOTMETER_PLUGIN_CATEGORY_AUDIO, 0U) == SHOTMETER_PLUGIN_OK) {
                     UI.sfx = 0;
+                    Shotmeter_RequestAudioPreview();
+                }
                 return;
             }
         }
