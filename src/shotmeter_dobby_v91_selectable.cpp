@@ -167,6 +167,7 @@ static int g_options_row_mouse_primary_hook_code = -999;
 static std::atomic<uint32_t> g_shotmeter_row_primary_calls{0};
 static std::atomic<uint32_t> g_shotmeter_row_primary_matches{0};
 static std::atomic<uint32_t> g_shotmeter_cell_primary_matches{0};
+static std::atomic<uint32_t> g_shotmeter_arrow_taps{0};
 static std::atomic<uintptr_t> g_shotmeter_pending_value_cell{0};
 static std::atomic<uint32_t> g_shotmeter_row_hits_forced{0};
 static std::atomic<uint32_t> g_shotmeter_middle_value_taps{0};
@@ -702,7 +703,9 @@ static void options_toggle_cell_mouse_primary_proxy(
     if (matched_pending_row_hit) {
         const uint32_t matches =
             g_shotmeter_cell_primary_matches.fetch_add(1U, std::memory_order_relaxed) + 1U;
-        if (!toggle_arrow_hit(cell, x, y)) {
+        const bool arrowTap = toggle_arrow_hit(cell, x, y);
+        if (arrowTap) g_shotmeter_arrow_taps.fetch_add(1U, std::memory_order_relaxed);
+        if (!arrowTap) {
             const uint32_t count =
                 g_shotmeter_middle_value_taps.fetch_add(1U, std::memory_order_relaxed) + 1U;
             const int32_t status = shotmeter_plugin_open_customization();
@@ -3218,7 +3221,7 @@ static void draw_v94_diagnostic_hud(EGLDisplay display, EGLSurface surface, uint
     const uint32_t tapCount = g_shotmeter_middle_value_taps.load(std::memory_order_relaxed);
     const uint32_t renderCount = ShotGUI_GetRenderCount();
 
-    snprintf(line, sizeof(line), "V94.5 FPS %u SWAP %s", fps, hook_state(g_swap_code));
+    snprintf(line, sizeof(line), "V94.7 FPS %u SWAP %s", fps, hook_state(g_swap_code));
     custom_ui_add_text(vertices, line, tx, y + 9.0f, scale, tw, th, 0.94f, 0.98f, 1.0f, 1.0f);
     snprintf(line, sizeof(line), "ROW %s CELL %s TOUCH %s",
              hook_state(g_options_row_mouse_hit_hook_code),
@@ -3249,10 +3252,11 @@ static void draw_v94_diagnostic_hud(EGLDisplay display, EGLSurface surface, uint
              g_shotmeter_row_primary_matches.load(std::memory_order_relaxed));
     custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 6.0f, scale, tw, th,
                        0.78f, 0.88f, 0.96f, 1.0f);
-    snprintf(line, sizeof(line), "CELLPRI %s CALLS %u MATCH %u",
+    snprintf(line, sizeof(line), "CELLPRI %s CALLS %u MATCH %u ARROWS %u",
              hook_state(g_options_toggle_cell_mouse_primary_hook_code),
              g_shotmeter_toggle_cell_primary_calls.load(std::memory_order_relaxed),
-             g_shotmeter_cell_primary_matches.load(std::memory_order_relaxed));
+             g_shotmeter_cell_primary_matches.load(std::memory_order_relaxed),
+             g_shotmeter_arrow_taps.load(std::memory_order_relaxed));
     custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 7.0f, scale, tw, th,
                        0.78f, 0.88f, 0.96f, 1.0f);
     custom_ui_draw_batch(vertices, width, height);
