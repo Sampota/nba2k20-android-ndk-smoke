@@ -75,7 +75,7 @@
 #include "horn_common.h"
 
 // --- settings ---
-static const float kCrownWidthFrac = 0.12f;  // match the Green Flame visible width relative to screen height
+static const float kCrownWidthFrac = 0.048f; // match the Flame's visible bright body, not its larger drawing box
 static const float kCrownVisibleWidth = 190.0f; // visible crown silhouette width in design units
 static const float kAppearTime  = 0.25f;     // expand in
 static const float kHoldTime    = 1.10f;     // bounded spin, glow and shine
@@ -238,9 +238,8 @@ void main() {
         float c  = sqrt(max(1.0 - p.x * p.x / (R * R), 0.0));
         float t  = clamp((p.y - (YT - RY * c)) / max(2.0 * RY * c, 0.001), 0.0, 1.0);   // 0 at the back rim .. 1 at the front
         layer(col, a, dTop, ramp(0.10 + 0.50 * t * t), 1.8);
-        float hi, cs;
-        float dBead = beads(p, YT, -1.0, 40.0, 2.6, hi, cs);
-        layer(col, a, dBead, ramp(0.35 + 0.5 * hi), 0.8);
+        // The rear-rim bead row read as a stray horizontal line at gameplay scale;
+        // omit that row while retaining the main rim and crown silhouette.
     }
 
     // ---- 3. spikes at the front ----
@@ -289,13 +288,14 @@ void main() {
     }
 
     // ---- shine, flash, glow ----
-    float win   = smoothstep(0.0, 30.0, min(min(165.0 - abs(q.x), q.y + 145.0), 120.0 - q.y));   // fades the glow before the drawing area's edge
     float bq    = ((p.x * 0.75 - p.y * 0.65) / 200.0 - uShine) / 0.09;
     float band  = uShine > -2.0 ? exp(-bq * bq) : 0.0;                          // diagonal shiny band sweeping across
     float shine = band * uGlow;
     vec3  cc    = mix(col, vec3(0.92, 1.00, 0.95), shine * 0.80);
     cc += GREEN * uFlash * 0.55;                                                // flash at the start
-    float halo  = exp(-max(dAll, 0.0) / 16.0) * uGlow * 0.70 * win;             // soft green light around the crown
+    float haloDist = max(dAll, 0.0);
+    float halo  = exp(-haloDist / 16.0) * uGlow * 0.70 *
+                  (1.0 - smoothstep(30.0, 42.0, haloDist));                      // shape-distance fade; no rectangular edge
     float inner = a * 0.10 * uGlow;                                             // faint green sheen on the crown
     vec3  fxc   = GREEN * (halo + inner) + vec3(0.60, 1.00, 0.65) * glints * uGlow * 0.55;
     float fxa   = clamp(halo + inner + glints * uGlow * 0.45, 0.0, 1.0);
@@ -304,7 +304,7 @@ void main() {
     rgb += fxc * (1.0 - 0.5 * a);
     float al  = min(a + fxa * (1.0 - a), 1.0);
     rgb = min(rgb, vec3(1.0));
-    gl_FragColor = vec4(rgb, al) * (uAlpha * smoothstep(0.0, 6.0, min(165.0 - abs(q.x), min(q.y + 145.0, 120.0 - q.y))));
+    gl_FragColor = vec4(rgb, al) * uAlpha; // alpha is shape/glow-derived, never viewport-rectangle-derived
 }
 )";
 
@@ -449,9 +449,10 @@ static float crownPreviewClockSeconds() {
 extern "C" void CrownAnimation_DrawPreview(int vx,int vy,int vw,int vh) {
     if (!G.prog || vw <= 0 || vh <= 0) return;
 
-    // Match the Flame preview's 90%-of-card visible footprint, rather than
-    // sizing the Crown by its larger transparent drawing viewport.
-    const float target = 0.90f * fminf(static_cast<float>(vw), static_cast<float>(vh));
+    // Match the bright body width of the Flame preview. The Flame occupies
+    // about 40% of its square drawing box at the base, so the Crown uses the
+    // same visible footprint instead of filling almost the entire card.
+    const float target = 0.90f * 0.40f * fminf(static_cast<float>(vw), static_cast<float>(vh));
     const float sc = target / kCrownVisibleWidth;
     if (!(sc > 0.0f) || !isfinite(sc)) return;
     const float cx = static_cast<float>(vx) + vw * 0.5f;
