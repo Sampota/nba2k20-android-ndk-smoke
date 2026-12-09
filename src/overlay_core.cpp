@@ -22,6 +22,9 @@ bool g_quad_ready = false;
 float g_meter_anchor_x = 0.0f;
 float g_meter_anchor_y = 0.0f;
 bool g_meter_anchor_valid = false;
+float g_player_head_x = 0.0f;
+float g_player_head_y = 0.0f;
+bool g_player_head_valid = false;
 
 const char *kVertexSource =
     "attribute vec2 aPos;\n"
@@ -311,5 +314,22 @@ bool Overlay_GetMeterAnchor(float *center_x_gl, float *center_y_gl) {
     if (!g_meter_anchor_valid || !center_x_gl || !center_y_gl) return false;
     *center_x_gl = g_meter_anchor_x;
     *center_y_gl = g_meter_anchor_y;
+    return true;
+}
+
+void Overlay_SetPlayerHeadAnchor(float center_x_gl, float center_y_gl) {
+    if (!std::isfinite(center_x_gl) || !std::isfinite(center_y_gl)) {
+        g_player_head_valid = false;
+        return;
+    }
+    g_player_head_x = center_x_gl;
+    g_player_head_y = center_y_gl;
+    g_player_head_valid = true;
+}
+
+bool Overlay_GetPlayerHeadAnchor(float *center_x_gl, float *center_y_gl) {
+    if (!g_player_head_valid || !center_x_gl || !center_y_gl) return false;
+    *center_x_gl = g_player_head_x;
+    *center_y_gl = g_player_head_y;
     return true;
 }
