@@ -52,7 +52,7 @@ static const float kSlightLate = 0.995f; // (kWinHi, this]      -> YELLOW "sligh
 //   kBannerDX / kBannerDY             : banner center relative to the meter center, in meter heights
 //   kImpactDelay                      : seconds from release until the "hit" (flame ignites then)
 #ifdef SWORD_METER
-static const float kHeightFrac  = 0.52f;
+static const float kHeightFrac  = 0.38f;
 static const float kCenterX     = 0.50f;
 static const float kCenterY     = 0.50f;
 static const float kMeterBoxW   = 180.0f;
