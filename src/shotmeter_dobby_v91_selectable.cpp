@@ -160,6 +160,7 @@ static std::atomic<uint32_t> g_shotmeter_row_hits_forced{0};
 static std::atomic<uint32_t> g_shotmeter_middle_value_taps{0};
 static std::atomic<int32_t> g_shotmeter_last_gui_open_status{-999};
 static int g_fps_hook_code = -999;
+static std::atomic<uint32_t> g_swap_proxy_calls{0};
 static std::atomic<uint32_t> g_fps_hook_calls{0};
 static int g_probability_hook_code = -999;
 static std::atomic<uint32_t> g_probability_enabled{0};
@@ -2422,6 +2423,9 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
    player frame look like GL had never initialized. */
 __attribute__((noinline))
 static void draw_customization_ui(EGLDisplay display, EGLSurface surface);
+#if defined(SHOTMETER_BUILD_V94)
+static void draw_v94_diagnostic_hud(EGLDisplay display, EGLSurface surface, uint32_t fps);
+#endif
 
 #if defined(SHOTMETER_BUILD_V94)
 static uint32_t update_live_fps_counter(void) {
@@ -2450,6 +2454,7 @@ static uint32_t update_live_fps_counter(void) {
 #endif
 
 static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
+    const uint32_t swapCallNumber = g_swap_proxy_calls.fetch_add(1U, std::memory_order_relaxed) + 1U;
     const bool customization_open =
         g_customization_open.load(std::memory_order_acquire) != 0 &&
         ShotGUI_IsVisible();
@@ -2484,6 +2489,20 @@ static EGLBoolean swap_proxy(EGLDisplay display, EGLSurface surface) {
             g_customization_open.load(std::memory_order_relaxed),
             ShotGUI_GetRenderStatus());
         ShotGUI_Render(display, surface);
+#if defined(SHOTMETER_BUILD_V94)
+        // Draw diagnostics through the existing custom-ui GL path, not the
+        // ShotGUI renderer being diagnosed. This makes GUI init/tap failures visible.
+        draw_v94_diagnostic_hud(display, surface, liveFps);
+        if (swapCallNumber == 1U || (swapCallNumber % 300U) == 0U) {
+            LOGI("V94_DIAG swap_calls=%u swap_hook=%d row_hook=%d cell_hook=%d "
+                 "touch_hook=%d fps_hook=%d fps_calls=%u gui_open=%u gui_status=%d gui_frames=%u",
+                 swapCallNumber, g_swap_code, g_options_row_mouse_hit_hook_code,
+                 g_options_toggle_cell_mouse_primary_hook_code, g_touch_event_hook_code,
+                 g_fps_hook_code, g_fps_hook_calls.load(std::memory_order_relaxed),
+                 g_customization_open.load(std::memory_order_relaxed),
+                 ShotGUI_GetRenderStatus(), ShotGUI_GetRenderCount());
+        }
+#endif
         const uint32_t frame = customization_open
             ? g_gui_swap_frames.fetch_add(1, std::memory_order_relaxed) + 1U : 0U;
         if (customization_open && (frame == 1U || (frame % 300U) == 0U)) {
@@ -3045,6 +3064,79 @@ static void draw_customization_ui(EGLDisplay display, EGLSurface surface) {
 
     custom_ui_draw_batch(v,width,height);
 }
+
+
+#if defined(SHOTMETER_BUILD_V94)
+// A small diagnostic panel drawn by the already-used custom UI shader/VBO path.
+// It intentionally does not depend on ShotGUI_Render or its shader initialization.
+static void draw_v94_diagnostic_hud(EGLDisplay display, EGLSurface surface, uint32_t fps) {
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT ||
+        display == EGL_NO_DISPLAY || surface == EGL_NO_SURFACE)
+        return;
+    GLint framebuffer = -1;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+    if (framebuffer != 0) return;
+    EGLint width = 0, height = 0;
+    if (eglQuerySurface(display, surface, EGL_WIDTH, &width) != EGL_TRUE ||
+        eglQuerySurface(display, surface, EGL_HEIGHT, &height) != EGL_TRUE ||
+        width < 320 || height < 160)
+        return;
+
+    const auto hook_state = [](int code) -> const char * {
+        return code == 0 ? "OK" : (code == -999 ? "WAIT" : "FAIL");
+    };
+    const int32_t guiStatus = ShotGUI_GetRenderStatus();
+    const bool guiOpen = g_customization_open.load(std::memory_order_acquire) != 0U;
+    const float x = 8.0f;
+    const float y = 8.0f;
+    const float panelW = std::min(500.0f, static_cast<float>(width) - 16.0f);
+    const float panelH = 128.0f;
+    const float scale = std::max(1.15f, std::min(1.55f, static_cast<float>(height) / 900.0f));
+    std::vector<CustomUiVertex> vertices;
+    vertices.reserve(7000);
+    custom_ui_add_rect(vertices, x, y, x + panelW, y + panelH,
+                       static_cast<float>(width), static_cast<float>(height),
+                       0.025f, 0.035f, 0.050f, 0.94f);
+    custom_ui_add_rect(vertices, x, y, x + panelW, y + 3.0f,
+                       static_cast<float>(width), static_cast<float>(height),
+                       0.20f, 0.90f, 0.38f, 1.0f);
+
+    char line[96];
+    const float tx = x + 12.0f;
+    const float row = 18.0f;
+    const float tw = static_cast<float>(width), th = static_cast<float>(height);
+    const uint32_t hitCount = g_shotmeter_row_hits_forced.load(std::memory_order_relaxed);
+    const uint32_t tapCount = g_shotmeter_middle_value_taps.load(std::memory_order_relaxed);
+    const uint32_t renderCount = ShotGUI_GetRenderCount();
+
+    snprintf(line, sizeof(line), "V94.3 FPS %u SWAP %s", fps, hook_state(g_swap_code));
+    custom_ui_add_text(vertices, line, tx, y + 9.0f, scale, tw, th, 0.94f, 0.98f, 1.0f, 1.0f);
+    snprintf(line, sizeof(line), "ROW %s CELL %s TOUCH %s",
+             hook_state(g_options_row_mouse_hit_hook_code),
+             hook_state(g_options_toggle_cell_mouse_primary_hook_code),
+             hook_state(g_touch_event_hook_code));
+    custom_ui_add_text(vertices, line, tx, y + 9.0f + row, scale, tw, th, 0.78f, 0.88f, 0.96f, 1.0f);
+    snprintf(line, sizeof(line), "HITS %u TAPS %u", hitCount, tapCount);
+    custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 2.0f, scale, tw, th, 0.78f, 0.88f, 0.96f, 1.0f);
+    snprintf(line, sizeof(line), "GUI %s OPENRC %d RENDER %d",
+             guiOpen ? "OPEN" : "CLOSED",
+             g_shotmeter_last_gui_open_status.load(std::memory_order_relaxed),
+             guiStatus);
+    custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 3.0f, scale, tw, th,
+                       guiStatus == 6 ? 0.45f : 1.0f,
+                       guiStatus == 6 ? 1.0f : 0.55f,
+                       guiStatus == 6 ? 0.62f : 0.48f, 1.0f);
+    snprintf(line, sizeof(line), "FPSHOOK %s CALLS %u",
+             hook_state(g_fps_hook_code),
+             g_fps_hook_calls.load(std::memory_order_relaxed));
+    custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 4.0f, scale, tw, th,
+                       0.78f, 0.88f, 0.96f, 1.0f);
+    snprintf(line, sizeof(line), "GUI FRAMES %u", renderCount);
+    custom_ui_add_text(vertices, line, tx, y + 9.0f + row * 5.0f, scale, tw, th,
+                       0.78f, 0.88f, 0.96f, 1.0f);
+    custom_ui_draw_batch(vertices, width, height);
+}
+#endif
 
 static int32_t save_plugin_settings_internal(void) {
     char path[256];
