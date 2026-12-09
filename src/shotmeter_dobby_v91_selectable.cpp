@@ -2463,10 +2463,11 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
     const uint32_t selectedGreenFx = g_selected_green_animation.load(std::memory_order_acquire);
     const bool overlayReady = Overlay_Initialize();
     const float swordAnchorScale =
-        (160.0f * std::max(0.72f, std::min(1.35f, static_cast<float>(sh) / 720.0f))) / 319.0f;
+        (kHeightFrac * static_cast<float>(sh)) / kMeterBoxH;
     const float swordAnchorX = static_cast<float>(ax) +
         (43.0f + kMeterShiftDesignX) * swordAnchorScale;
     const float swordAnchorY = static_cast<float>(ay) - 111.5f * swordAnchorScale;
+    Overlay_SetPlayerHeadAnchor(static_cast<float>(ax), static_cast<float>(ay));
     Overlay_SetMeterAnchor(swordAnchorX, swordAnchorY);
     const bool swordReady = overlayReady && Overlay_ModuleReady("sword_meter");
     const bool useSword = selectedDesign == 1U && swordReady;
@@ -2479,7 +2480,11 @@ static void draw_overlay(EGLDisplay display, EGLSurface surface) {
     CrownAnimation_SetEnabled(selectedGreenFx == 1U);
 
     const int32_t pendingResult = g_pending_overlay_result.exchange(-1, std::memory_order_acq_rel);
-    if (pendingResult >= 0 && pendingResult <= 4)
+    // Only deliver a result event when it still matches the active release.
+    // This prevents stale/non-green timing events from restarting Crown/Sword FX.
+    if (pendingResult >= 0 && pendingResult <= 4 && resultActive &&
+        resultTiming >= 1 && resultTiming <= 5 &&
+        pendingResult == resultTiming - 1)
         Overlay_NotifyResult(pendingResult);
 
     const uint64_t previousOverlayNs =
