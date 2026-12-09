@@ -27,6 +27,7 @@
 #include <time.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <string>
 #include <atomic>
 #include <vector>
 #include "shotmeter_plugin_api.h"
@@ -416,6 +417,11 @@ static std::atomic<int32_t> g_diagGuiRenderStatus{0};
 static pthread_mutex_t g_shotgui_mutex = PTHREAD_MUTEX_INITIALIZER;
 static std::atomic<uint32_t> g_shotgui_render_count{0};
 static std::atomic<int32_t> g_shotgui_render_status{0};
+// Required rectangle-shader initialization failure code:
+// 0=none, 1=vertex create, 2=vertex compile, 3=fragment create,
+// 4=fragment compile, 5=program create, 6=program link,
+// 7=ES3 source adaptation, 8=no GL_VERSION string.
+static std::atomic<int32_t> g_shotgui_init_error{0};
 // Render status: 0=never called, 1=hidden, 2=no EGL context,
 // 3=invalid EGL display/surface, 4=surface query failed,
 // 5=GL initialization failed, 6=GUI drew successfully.
@@ -515,9 +521,54 @@ static void makeFontBytes(uint8_t* out) {
 //  GL HELPERS
 // =====================================================================================
 
-static GLuint compileShader(GLenum type, const char* const* src, int n) {
+static void replaceShaderToken(std::string &value, const char *from, const char *to) {
+    const std::string needle(from), replacement(to);
+    size_t position = 0;
+    while ((position = value.find(needle, position)) != std::string::npos) {
+        value.replace(position, needle.size(), replacement);
+        position += replacement.size();
+    }
+}
+
+static bool makeShaderSources(const char *vs, const char *fs, const char *prefix,
+                              std::string &vertexSource, std::string &fragmentSource,
+                              int *failureCode) {
+    vertexSource = vs ? vs : "";
+    fragmentSource.clear();
+    if (prefix && prefix[0]) fragmentSource += prefix;
+    fragmentSource += fs ? fs : "";
+    if (G.es3) {
+        std::string vertexCompat = "#version 300 es\nprecision highp float;\n";
+        vertexCompat += vertexSource;
+        replaceShaderToken(vertexCompat, "attribute ", "in ");
+        replaceShaderToken(vertexCompat, "varying ", "out ");
+
+        std::string fragmentCompat = "#version 300 es\n";
+        fragmentCompat += fragmentSource;
+        replaceShaderToken(fragmentCompat, "varying ", "in ");
+        replaceShaderToken(fragmentCompat, "texture2D(", "texture(");
+        replaceShaderToken(fragmentCompat, "gl_FragColor", "fragColor");
+        const size_t precisionEnd = fragmentCompat.find("\n#endif\n");
+        if (precisionEnd == std::string::npos) {
+            if (failureCode) *failureCode = 7;
+            __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
+                                "GLES3 fragment shader has no precision block");
+            return false;
+        }
+        fragmentCompat.insert(precisionEnd + 8U, "\nout vec4 fragColor;\n");
+        vertexSource.swap(vertexCompat);
+        fragmentSource.swap(fragmentCompat);
+    }
+    return true;
+}
+
+static GLuint compileShader(GLenum type, const char* const* src, int n,
+                            int *failureCode = nullptr) {
     GLuint s = glCreateShader(type);
+    const int createCode = type == GL_VERTEX_SHADER ? 1 : 3;
+    const int compileCode = type == GL_VERTEX_SHADER ? 2 : 4;
     if (!s) {
+        if (failureCode) *failureCode = createCode;
         __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
                             "glCreateShader failed type=%u", type);
         return 0;
@@ -530,6 +581,7 @@ static GLuint compileShader(GLenum type, const char* const* src, int n) {
         char log[768] = {};
         GLsizei written = 0;
         glGetShaderInfoLog(s, static_cast<GLsizei>(sizeof(log)), &written, log);
+        if (failureCode) *failureCode = compileCode;
         __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
                             "shader compile failed type=%u: %s", type, log);
         glDeleteShader(s);
@@ -538,18 +590,23 @@ static GLuint compileShader(GLenum type, const char* const* src, int n) {
     return s;
 }
 
-static GLuint linkProgram(const char* vs, const char* fs, const char* prefix = "") {
-    const char* vsrc[1] = { vs };
-    const char* fsrc[2] = { prefix, fs };
-    GLuint v = compileShader(GL_VERTEX_SHADER, vsrc, 1);
-    GLuint f = compileShader(GL_FRAGMENT_SHADER, fsrc, prefix[0] ? 2 : 1);
-    if (!v || !f) {
-        if (v) glDeleteShader(v);
-        if (f) glDeleteShader(f);
+static GLuint linkProgram(const char* vs, const char* fs, const char* prefix = "",
+                          int *failureCode = nullptr) {
+    std::string vertexSource, fragmentSource;
+    if (!makeShaderSources(vs, fs, prefix, vertexSource, fragmentSource, failureCode))
+        return 0;
+    const char *vsrc[1] = { vertexSource.c_str() };
+    const char *fsrc[1] = { fragmentSource.c_str() };
+    GLuint v = compileShader(GL_VERTEX_SHADER, vsrc, 1, failureCode);
+    if (!v) return 0;
+    GLuint f = compileShader(GL_FRAGMENT_SHADER, fsrc, 1, failureCode);
+    if (!f) {
+        glDeleteShader(v);
         return 0;
     }
     GLuint p = glCreateProgram();
     if (!p) {
+        if (failureCode) *failureCode = 5;
         glDeleteShader(v);
         glDeleteShader(f);
         __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
@@ -568,6 +625,7 @@ static GLuint linkProgram(const char* vs, const char* fs, const char* prefix = "
         char log[768] = {};
         GLsizei written = 0;
         glGetProgramInfoLog(p, static_cast<GLsizei>(sizeof(log)), &written, log);
+        if (failureCode) *failureCode = 6;
         __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
                             "program link failed: %s", log);
         glDeleteProgram(p);
@@ -577,8 +635,11 @@ static GLuint linkProgram(const char* vs, const char* fs, const char* prefix = "
 }
 
 static GLuint linkTextProgram() {
-    const char* vsrc[1] = { VS_TEXT };
-    const char* fsrc[1] = { FS_TEXT };
+    std::string vertexSource, fragmentSource;
+    if (!makeShaderSources(VS_TEXT, FS_TEXT, "", vertexSource, fragmentSource, nullptr))
+        return 0;
+    const char *vsrc[1] = { vertexSource.c_str() };
+    const char *fsrc[1] = { fragmentSource.c_str() };
     GLuint v = compileShader(GL_VERTEX_SHADER, vsrc, 1);
     GLuint f = compileShader(GL_FRAGMENT_SHADER, fsrc, 1);
     if (!v || !f) {
@@ -618,13 +679,25 @@ static GLuint linkTextProgram() {
 
 static bool initGL() {
     const char* ver = (const char*)glGetString(GL_VERSION);
-    G.es3 = ver && strstr(ver, "OpenGL ES 3");
+    if (!ver) {
+        g_shotgui_init_error.store(8, std::memory_order_release);
+        __android_log_print(ANDROID_LOG_ERROR, SHOTGUI_LOG_TAG,
+                            "initGL failed: GL_VERSION is null");
+        return false;
+    }
+    G.es3 = strstr(ver, "OpenGL ES 3") != nullptr;
     __android_log_print(ANDROID_LOG_INFO, SHOTGUI_LOG_TAG,
                         "initGL context version=%s es3=%d",
                         ver ? ver : "(null)", G.es3 ? 1 : 0);
 
-    G.progRect = linkProgram(VS_QUAD, FS_RECT);
-    if (!G.progRect) return false;
+    int rectFailure = 0;
+    G.progRect = linkProgram(VS_QUAD, FS_RECT, "", &rectFailure);
+    if (!G.progRect) {
+        g_shotgui_init_error.store(rectFailure ? rectFailure : 7,
+                                  std::memory_order_release);
+        return false;
+    }
+    g_shotgui_init_error.store(0, std::memory_order_release);
     G.rCenter     = glGetUniformLocation(G.progRect, "uCenter");
     G.rHalfSize   = glGetUniformLocation(G.progRect, "uHalfSize");
     G.rRadius     = glGetUniformLocation(G.progRect, "uRadiusTB");
@@ -1301,6 +1374,10 @@ extern "C" bool ShotGUI_ContainsPoint(float screenX, float screenY,
 
 extern "C" int32_t ShotGUI_GetRenderStatus(void) {
     return g_shotgui_render_status.load(std::memory_order_acquire);
+}
+
+extern "C" int32_t ShotGUI_GetInitError(void) {
+    return g_shotgui_init_error.load(std::memory_order_acquire);
 }
 
 extern "C" uint32_t ShotGUI_GetRenderCount(void) {
