@@ -5,7 +5,7 @@ name: Android NDK ARM64 smoke test and read-only capture probe
 
 on:
   push:
-    branches: [ main, v41-feedback-gate-reset, v42-second-shotmeter, v43-player-anchor-diagnostic, v44-idempotent-player-anchor, v46-player-anchored-curved-meter, v47-crescent-perfect-meter, v48-progressive-perfect-green-giant, v49-smooth-opengles-horn, v50-render-probability-diagnostics, v51-grade-aware-probability, v52-claude-shot-feedback, v53-gl-stability-probability-fix, v54-perfect-shot-fire-celebration, v55-meter-anchor-fire-fix, v56-independent-meter-fire-pass, v57-glsl-fire-region-compile-fix, v58-left-meter-raised-larger-fire, v59-meter-right-of-player, v61-meter-right-feedback-top-aligned, v62-claude-flame-hand-clear-meter, v63-diagnostic-coordinate-gl-fix, v64-halo-flame-tight-feedback, v65-clean-code-visual-tuning, v66-clean-release, v67-gl-recovery, v68-auto-bootstrap, v69-elf-needed-bootstrap, v70-native-constructor-no-vm, v71-green-fps-apk-tools ]
+    branches: [ main, pot-mod-v94-4-gles3-gui-fix, v41-feedback-gate-reset, v42-second-shotmeter, v43-player-anchor-diagnostic, v44-idempotent-player-anchor, v46-player-anchored-curved-meter, v47-crescent-perfect-meter, v48-progressive-perfect-green-giant, v49-smooth-opengles-horn, v50-render-probability-diagnostics, v51-grade-aware-probability, v52-claude-shot-feedback, v53-gl-stability-probability-fix, v54-perfect-shot-fire-celebration, v55-meter-anchor-fire-fix, v56-independent-meter-fire-pass, v57-glsl-fire-region-compile-fix, v58-left-meter-raised-larger-fire, v59-meter-right-of-player, v61-meter-right-feedback-top-aligned, v62-claude-flame-hand-clear-meter, v63-diagnostic-coordinate-gl-fix, v64-halo-flame-tight-feedback, v65-clean-code-visual-tuning, v66-clean-release, v67-gl-recovery, v68-auto-bootstrap, v69-elf-needed-bootstrap, v70-native-constructor-no-vm, v71-green-fps-apk-tools ]
   pull_request:
     branches: [ v52-claude-shot-feedback, v64-halo-flame-tight-feedback, v67-gl-recovery, v68-auto-bootstrap ]
   workflow_dispatch:
@@ -92,6 +92,13 @@ jobs:
             build-android/libshotmeter-v71.so
             build-android/CMakeFiles/pot_mod_main_host_compile_check.dir/src/pot_mod_native_menu_host.cpp.o
             build-android/CMakeFiles/pot_mod_main_host_compile_check.dir/src/pot_mod_shotmeter_loader.cpp.o
+          if-no-files-found: error
+
+      - name: Upload POT MOD v94.4 GLES3 GUI-fix plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: pot-mod-v94-4-gles3-gui-fix-arm64
+          path: build-android/libshotmeter-v94.so
           if-no-files-found: error
 
       - name: Verify ARM64 ELF files and probe exports
