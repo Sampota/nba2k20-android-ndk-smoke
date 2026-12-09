@@ -513,6 +513,41 @@ static void *open_game(void) {
     if (h) g_game_name = kSoname;
     return h;
 }
+
+// eglSwapBuffers belongs to libEGL, not the game's native ELF. Resolve it
+// from the process-wide symbol scope first, then explicitly from libEGL.
+// dlsym(game_handle, "eglSwapBuffers") is not a reliable lookup on Android
+// because libEGL is not necessarily in the game's DT_NEEDED dependency tree.
+static void *g_egl_library_handle = nullptr;
+static void *resolve_egl_swap(void) {
+    dlerror();
+    void *symbol = dlsym(RTLD_DEFAULT, "eglSwapBuffers");
+    const char *error = dlerror();
+    if (!error && symbol) {
+        LOGI("resolved eglSwapBuffers from RTLD_DEFAULT at %p", symbol);
+        return symbol;
+    }
+
+    if (!g_egl_library_handle)
+        g_egl_library_handle = dlopen("libEGL.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!g_egl_library_handle)
+        g_egl_library_handle = dlopen("libEGL.so", RTLD_NOW);
+    if (!g_egl_library_handle) {
+        LOGE("dlopen libEGL.so failed: %s", dlerror());
+        return nullptr;
+    }
+
+    dlerror();
+    symbol = dlsym(g_egl_library_handle, "eglSwapBuffers");
+    error = dlerror();
+    if (error || !symbol) {
+        LOGE("dlsym libEGL.so eglSwapBuffers failed: %s",
+             error ? error : "symbol unavailable");
+        return nullptr;
+    }
+    LOGI("resolved eglSwapBuffers from libEGL.so at %p", symbol);
+    return symbol;
+}
 static void *resolve(void *handle, const char *name) {
     if (!handle) return nullptr;
     dlerror();
@@ -3337,7 +3372,7 @@ static jint initialize_agent(void) {
         g_head_address = resolve(g_game, kHeadSymbol);
         g_saved_getter_address = resolve(g_game, kSavedGetterSymbol);
         g_project_address = resolve(g_game, kProjectSymbol);
-        g_swap_address = resolve(g_game, kSwapSymbol);
+        g_swap_address = resolve_egl_swap();
         g_push_touch_event_address = resolve(g_game, "_ZN14VCTOUCH_DEVICE9PushEventE17VCTOUCHEVENT_TYPEiffi");
         g_release_event_address = resolve(g_game, kReleaseEventSymbol);
         (void)install_shotmeter_row_hit_hook();
