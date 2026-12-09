@@ -56,9 +56,9 @@ extern "C" void ShotGUI_SetRuntimeDiagnostics(int32_t row_hit_hook,
 
 // v67 CI output-path verification was corrected in the companion workflow.
 #if defined(SHOTMETER_BUILD_V94)
-#define LOG_TAG "ShotmeterDobbyV946"
-#define SHOTMETER_BUILD_LABEL "v94.6"
-#define DIAG_NAME "shotmeter.dobby-v94.6-cell-primary-handoff-fix"
+#define LOG_TAG "ShotmeterDobbyV947"
+#define SHOTMETER_BUILD_LABEL "v94.7"
+#define DIAG_NAME "shotmeter.dobby-v94.7-cell-primary-arrow-gate-fix"
 #elif defined(SHOTMETER_BUILD_V93)
 #define LOG_TAG "ShotmeterDobbyV93"
 #define SHOTMETER_BUILD_LABEL "v93"
@@ -642,6 +642,15 @@ static bool shotmeter_row_matches(const void *row) {
 static bool toggle_arrow_hit(const void *cell, float x, float y) {
     if (!cell || !std::isfinite(x) || !std::isfinite(y)) return false;
     const uint8_t *p = static_cast<const uint8_t *>(cell);
+
+    // Match OPTIONS_TOGGLE_CELL::MousePrimary exactly: its native code only
+    // tests the arrow rectangles when the +0x18 arrow-present flag is set.
+    // Without this guard, stale rectangle fields can make a center tap look
+    // like an arrow tap, which was the v94.6 GUI-open regression.
+    uint32_t arrows_enabled = 0U;
+    memcpy(&arrows_enabled, p + 0x18U, sizeof(arrows_enabled));
+    if (arrows_enabled == 0U) return false;
+
     float left_x0 = 0.0f, left_y0 = 0.0f, left_x1 = 0.0f, left_y1 = 0.0f;
     float right_x0 = 0.0f, right_y0 = 0.0f, right_x1 = 0.0f, right_y1 = 0.0f;
     memcpy(&left_x0, p + 0x30U, sizeof(float));
