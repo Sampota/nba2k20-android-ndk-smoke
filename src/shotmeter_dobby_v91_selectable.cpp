@@ -25,6 +25,7 @@
 #include "shotmeter_plugin_api.h"
 #include "shotmeter_plugin_api_v1.h"
 #include "overlay_core.h"
+#include "horn_common.h"
 #include "greengiant_ima_b64.h"
 #include "../Files/horn_font_atlas.h"
 
