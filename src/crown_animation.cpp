@@ -90,7 +90,8 @@ static const float kSpinSpeed   = 5.0f;      // radians per second (5.0 = about 
 // Design space: the crown is drawn around (0, 0), y pointing DOWN.
 //   rim ellipse radius 95 x 24 centered at y = 18 (the top of the band), band height 34,
 //   spikes 78 high with a ball of radius 8.5 on top.
-// The drawing area (viewport) covers x -165 .. 165 and y -145 .. 120.
+// Expanded transparent viewport covers x -175 .. 175 and y -160 .. 160,
+// leaving room for the full soft glow to fade out before the quad boundary.
 
 static const char* FS_CROWN = R"(
 #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -428,12 +429,12 @@ static void crownDraw(int W, int H) {
     float s   = kCrownWidthFrac * H / kCrownVisibleWidth;   // same visible width as the gameplay Green Flame
     float cx  = headX;
     float cy  = headY + 0.045f * H;                          // sit just above the head
-    float mx  = 165.0f * s, myT = 145.0f * s, myB = 120.0f * s;   // keep the drawing area on screen
+    float mx  = 175.0f * s, myT = 160.0f * s, myB = 160.0f * s;   // expanded glow bounds
     if (cx < mx) cx = mx;                    if (cx > W - mx) cx = W - mx;
     if (cy > H - myT) cy = H - myT;          if (cy < myB) cy = myB;
 
-    glViewport((int)floorf(cx - 165.0f * s), (int)floorf(cy - 120.0f * s),
-               (int)ceilf(330.0f * s) + 1, (int)ceilf(265.0f * s) + 1);
+    glViewport((int)floorf(cx - 175.0f * s), (int)floorf(cy - 160.0f * s),
+               (int)ceilf(350.0f * s) + 1, (int)ceilf(320.0f * s) + 1);
     glUseProgram(G.prog);
     glUniform2f(G.uOrigin, cx, cy);
     glUniform1f(G.uScale, s);
