@@ -812,7 +812,7 @@ static void drawGUI() {
         }
     }
 
-    // ========================== TEXT ==========================    // ========================== TEXT ==========================
+    // ========================== TEXT ==========================
     G.textVerts.clear();
 
     // Title
@@ -835,7 +835,7 @@ static void drawGUI() {
     // Labels use this GUI's original 5x7 bitmap font.
     if (showSquares) {
         const char* meterLabels[2] = {"HORN", "SWORD"};
-        const char* fxLabels[2] = {"FIRE", "CROWN"};
+        const char* fxLabels[2] = {"GREEN FLAME", "CROWN"};
         for (int i = 0; i < 2; ++i) {
             const float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
             const float sy = TITLE_H + TABS_H + SQ_PAD_Y;
