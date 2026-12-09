@@ -56,9 +56,9 @@ extern "C" void ShotGUI_SetRuntimeDiagnostics(int32_t row_hit_hook,
 
 // v67 CI output-path verification was corrected in the companion workflow.
 #if defined(SHOTMETER_BUILD_V94)
-#define LOG_TAG "ShotmeterDobbyV948"
-#define SHOTMETER_BUILD_LABEL "v94.8"
-#define DIAG_NAME "shotmeter.dobby-v94.8-trust-native-center-hit"
+#define LOG_TAG "ShotmeterDobbyV95"
+#define SHOTMETER_BUILD_LABEL "v95"
+#define DIAG_NAME "shotmeter.dobby-v95-gui-icons-fx-anchor"
 #elif defined(SHOTMETER_BUILD_V93)
 #define LOG_TAG "ShotmeterDobbyV93"
 #define SHOTMETER_BUILD_LABEL "v93"
