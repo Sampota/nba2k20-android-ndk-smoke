@@ -297,6 +297,8 @@ static SLPlayItf g_sl_play = nullptr;
 static SLAndroidSimpleBufferQueueItf g_sl_queue = nullptr;
 static int16_t g_green_giant_pcm[kGreenGiantSamples]{};
 static std::atomic<uint32_t> g_sound_requests{0};
+static std::atomic<uint32_t> g_audio_preview_requests{0};
+static std::atomic<uint64_t> g_last_audio_preview_ns{0};
 
 static volatile int g_test_bias = 100;
 __attribute__((noinline, optnone)) static int test_target(int x) { return x + g_test_bias; }
@@ -2316,7 +2318,7 @@ static bool initialize_sound(void) {
     return true;
 }
 
-static void play_perfect_sound_now(void) {
+static void play_green_giant_sound_now(bool preview) {
     if (!g_sl_play || !g_sl_queue) return;
     const uint64_t now = monotonic_ns();
     pthread_mutex_lock(&g_sound_mutex);
@@ -2330,7 +2332,7 @@ static void play_perfect_sound_now(void) {
         return;
     }
     const uint64_t previous = g_last_sound_ns.load(std::memory_order_relaxed);
-    if (previous == 0 || now < previous || now - previous >= 450000000ULL) {
+    if (preview || previous == 0 || now < previous || now - previous >= 450000000ULL) {
         const SLresult clear_result = (*g_sl_queue)->Clear(g_sl_queue);
         const SLresult enqueue_result = clear_result == SL_RESULT_SUCCESS
             ? (*g_sl_queue)->Enqueue(g_sl_queue, g_green_giant_pcm, sizeof(g_green_giant_pcm))
@@ -2349,11 +2351,29 @@ static void play_perfect_sound_now(void) {
 static void request_perfect_sound(void) {
     g_sound_requests.fetch_add(1, std::memory_order_release);
 }
+
+// UI callbacks only enqueue a preview request. The OpenSL calls remain on the
+// dedicated worker, away from the render and game-input callbacks.
+extern "C" void Shotmeter_RequestAudioPreview(void) {
+    if (g_plugin_enabled.load(std::memory_order_acquire) == 0 ||
+        g_selected_audio.load(std::memory_order_acquire) != 0U ||
+        !g_sl_play || !g_sl_queue) return;
+    const uint64_t now = monotonic_ns();
+    const uint64_t previous = g_last_audio_preview_ns.load(std::memory_order_relaxed);
+    if (previous != 0 && now >= previous && now - previous < 300000000ULL) return;
+    g_last_audio_preview_ns.store(now, std::memory_order_relaxed);
+    g_audio_preview_requests.fetch_add(1, std::memory_order_release);
+}
+
 static void *sound_worker(void *) {
     for (;;) {
+        const uint32_t previews =
+            g_audio_preview_requests.exchange(0, std::memory_order_acq_rel);
         const uint32_t requests = g_sound_requests.exchange(0, std::memory_order_acq_rel);
-        if (requests && g_plugin_enabled.load(std::memory_order_acquire) != 0)
-            play_perfect_sound_now();
+        if (g_plugin_enabled.load(std::memory_order_acquire) != 0) {
+            if (previews != 0U) play_green_giant_sound_now(true);
+            else if (requests != 0U) play_green_giant_sound_now(false);
+        }
         struct timespec pause{0, 10000000L};
         nanosleep(&pause, nullptr);
     }
