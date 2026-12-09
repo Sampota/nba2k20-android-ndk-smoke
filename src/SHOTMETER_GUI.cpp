@@ -1369,7 +1369,7 @@ static void drawFpsDiagnosticHud(void) {
     const uint32_t isOpen = g_diagGuiOpen.load(std::memory_order_acquire);
     const int32_t openStatus = g_diagLastOpenStatus.load(std::memory_order_acquire);
     const int32_t renderStatus = g_diagGuiRenderStatus.load(std::memory_order_acquire);
-    snprintf(line, sizeof(line), "GUI %s OPEN %d RENDER %d",
+    snprintf(line, sizeof(line), "GUI %s STATUS %d RENDER %d",
              isOpen ? "OPEN" : "CLOSED", openStatus, renderStatus);
     addText(10.0f, 75.0f, 1.0f, C_TEXT, line);
     flushText();
