@@ -302,3 +302,47 @@ A new ARM64 source build was created from branch `pot-mod-v94-5-row-primary-fix`
 - The delivery archive contains exactly two files under `lib/arm64-v8a/`: `libnba2k20_clean_opt.so` and `libshotmeter.so`.
 
 **Validation boundary:** this records CI compilation, in-place main-ELF injection, and static ELF inspection only. The new pair has not yet been installed or tested in gameplay on the user's phone. The 100-shot stress test, GUI text visibility, visual edge cleanup, gameplay Crown size/position, GUI-close FPS comparison, and final diagnostic-panel removal remain to be confirmed on-device.
+
+
+## 15. Make/miss research and five-difficulty compatibility (2026-12-09)
+
+The user supplied a reverse-engineering summary describing the game's make/miss decision and reported that Rookie, Pro, All-Star, Superstar, and Hall of Fame share the same shot-launch, outcome, physics, and animation-type code paths and memory offsets. Difficulty is reported to affect the shot-chance inputs/tuning earlier in the calculation, not the downstream shot-outcome interfaces.
+
+### Reported common functions and addresses
+- `GlobalData_GetDifficulty`: `0x00DE82A8`
+- `AI_GetDifficultyGradient`: `0x01129B08`
+- `HUR_CalculateShotChance`: `0x0120C478`
+- `Hur_IsShotAJumpshot`: `0x0120917C`
+- `PHY_LaunchShot`: `0x01354D30`
+- `Phy_DetermineShotSimulationOutcome`: `0x0135B550`
+- `PHY_GetPredictedShotMade`: `0x0135F1DC`
+- `PHY_IsShotGoingIn`: `0x01356BF4`
+- `PHY_DeflectShot`: `0x01360A24`
+- `Phy_CalculateShotOffsetType`: `0x0135F3F0`
+- `ShotOutcomePhysics_GetShotPhysics`: `0x014EAD98`
+- `MVS_GetScoringAnimType`: `0x01319674`
+- `MVS_GetShotType`: `0x0131BA48`
+- `MVS_IsDunkAnimType`: `0x01429AF0`
+- `MVS_IsLayupAnimType`: `0x01429B14`
+- `MVS_IsShotAnimType`: `0x01429B38`
+- `MVS_IsPostShotAnimType`: `0x01429B60`
+
+### Reported outcome/state locations
+- Launch-time decided outcome: base + `0x03814F58`; reported 1 = make, 0 = miss.
+- In-flight predicted outcome: base + `0x03815354`, exposed by `PHY_GetPredictedShotMade()`; reported 0 = miss.
+- Live ball state: global `AI_BALL*` at `0x025EDDF0`; `PHY_IsShotGoingIn(AI_BALL*)` is a live trajectory/state check and may change during flight, so it must not alone trigger the final miss sound.
+- Shot offset type: base + `0x03814F50`.
+- Shot physics result structure: base + `0x028F0164`; reported AirBall flag at structure + `0x14` (base + `0x028F0178`).
+- Deflection history/event references: `EVT_BallDeflectedOffPlayer` at `0x011E9E04`, `REF_HandleBallDeflection` at `0x013A1334`, and `HistoryShotOutcome_GetBitfield()` at `0x014B5FCC` (reported base + `0x0389D888`).
+
+### Implementation implications
+- Keep make/miss probability and the game's difficulty tuning unchanged; this research is for observation/classification and SFX timing, not forcing makes or misses.
+- Reuse the same verified hooks across all five difficulties; do not build separate per-difficulty implementations unless on-device evidence shows a real divergence.
+- Confirm every listed address, function signature, structure offset, and flag against the exact clean ARM64 game ELF before using it. The user-supplied addresses are research leads, not yet independently validated facts.
+- Identify the controlled shooter at shot launch (reported `x0` shooter argument) and verify user control using `Profile_IsUserProfileControlled(AI_PLAYER*)` at `0x0138B658`.
+- Classify jumpshots using `Hur_IsShotAJumpshot`; exclude layups, dunks, and floaters. Verify running-floater animation tags before relying solely on `MVS_IsLayupAnimType`.
+- Wait for confirmed shot outcome and collision/airball information before playing one miss sound. Airball uses `fahh-pump.mp3`; rim/backboard-contact miss uses `brick-on-metal-sound-effect12.mp3`; made shots produce no miss SFX.
+- Preserve one sound per shot, prevent stale/duplicate events and overlapping playback, and preload/reuse audio resources.
+
+### Validation status
+The five-difficulty shared-path claim and all addresses/offsets above are user-provided research and have not yet been independently checked against the exact clean ELF or tested in-game on each difficulty. Validate the common call paths and compare difficulty-dependent inputs with controlled tests on Rookie, Pro, All-Star, Superstar, and Hall of Fame before marking compatibility complete. No make/miss probability modification is authorized by this note.
