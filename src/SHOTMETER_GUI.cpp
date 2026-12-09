@@ -421,10 +421,19 @@ static GLuint linkProgram(const char* vs, const char* fs, const char* prefix = "
     return p;
 }
 
-static GLuint linkTextProgram() {
+static GLuint linkTextProgramVariant(bool adaptForEs3) {
     std::string vertexSource, fragmentSource;
-    if (!makeShaderSources(VS_TEXT, FS_TEXT, "", vertexSource, fragmentSource, nullptr))
-        return 0;
+    if (adaptForEs3) {
+        if (!makeShaderSources(VS_TEXT, FS_TEXT, "", vertexSource, fragmentSource, nullptr))
+            return 0;
+    } else {
+        // GLES 3 drivers are also required to accept the GLSL ES 1.00 shader
+        // language. Retry the exact same bitmap-font shader without the
+        // source-rewrite step if a driver rejects the generated ES 3 variant.
+        vertexSource = VS_TEXT;
+        fragmentSource = FS_TEXT;
+    }
+
     const char *vsrc[1] = { vertexSource.c_str() };
     const char *fsrc[1] = { fragmentSource.c_str() };
     GLuint v = compileShader(GL_VERTEX_SHADER, vsrc, 1);
@@ -434,6 +443,7 @@ static GLuint linkTextProgram() {
         if (f) glDeleteShader(f);
         return 0;
     }
+
     GLuint p = glCreateProgram();
     if (!p) {
         glDeleteShader(v);
@@ -450,6 +460,7 @@ static GLuint linkTextProgram() {
     glLinkProgram(p);
     glDeleteShader(v);
     glDeleteShader(f);
+
     GLint ok = 0;
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
     if (!ok) {
@@ -462,6 +473,16 @@ static GLuint linkTextProgram() {
         return 0;
     }
     return p;
+}
+
+static GLuint linkTextProgram() {
+    GLuint program = linkTextProgramVariant(true);
+    if (!program && G.es3) {
+        __android_log_print(ANDROID_LOG_WARN, SHOTGUI_LOG_TAG,
+                            "GLES3 text shader retrying with GLSL ES 1.00 bitmap-font source");
+        program = linkTextProgramVariant(false);
+    }
+    return program;
 }
 
 static bool initGL() {
