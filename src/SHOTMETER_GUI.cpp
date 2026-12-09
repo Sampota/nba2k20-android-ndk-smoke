@@ -62,20 +62,20 @@ static const float CLOSE_PAD = 4.0f;
 struct Color { float r, g, b, a; };
 #define C(R,G,B,A) Color{R,G,B,A}
 
-static const Color C_PANEL      = C(0.169f, 0.169f, 0.180f, 1.0f);
-static const Color C_TITLEBAR   = C(0.227f, 0.227f, 0.243f, 1.0f);
-static const Color C_CONTENT    = C(0.145f, 0.145f, 0.157f, 1.0f);
-static const Color C_TAB        = C(0.196f, 0.196f, 0.212f, 1.0f);
-static const Color C_TAB_ACT    = C(0.145f, 0.145f, 0.157f, 1.0f);
-static const Color C_SQUARE     = C(0.118f, 0.118f, 0.129f, 1.0f);
-static const Color C_SQUARE_SEL = C(0.102f, 0.141f, 0.125f, 1.0f);
-static const Color C_BORDER     = C(0.227f, 0.227f, 0.247f, 1.0f);
-static const Color C_SEL_BORDER = C(0.373f, 0.682f, 0.494f, 1.0f);
-static const Color C_TEXT       = C(0.839f, 0.839f, 0.839f, 1.0f);
-static const Color C_TEXT_NUM   = C(0.812f, 0.812f, 0.831f, 1.0f);
-static const Color C_TEXT_TAG   = C(0.494f, 0.494f, 0.525f, 1.0f);
-static const Color C_TEXT_DIM   = C(0.604f, 0.604f, 0.635f, 1.0f);
-static const Color C_GREEN      = C(0.373f, 0.682f, 0.494f, 1.0f);
+static const Color C_PANEL      = C(0.045f, 0.055f, 0.067f, 1.0f);
+static const Color C_TITLEBAR   = C(0.075f, 0.090f, 0.105f, 1.0f);
+static const Color C_CONTENT    = C(0.035f, 0.045f, 0.055f, 1.0f);
+static const Color C_TAB        = C(0.075f, 0.090f, 0.105f, 1.0f);
+static const Color C_TAB_ACT    = C(0.075f, 0.145f, 0.095f, 1.0f);
+static const Color C_SQUARE     = C(0.065f, 0.080f, 0.095f, 1.0f);
+static const Color C_SQUARE_SEL = C(0.075f, 0.175f, 0.105f, 1.0f);
+static const Color C_BORDER     = C(0.180f, 0.215f, 0.230f, 1.0f);
+static const Color C_SEL_BORDER = C(0.250f, 0.950f, 0.450f, 1.0f);
+static const Color C_TEXT       = C(0.930f, 0.955f, 0.940f, 1.0f);
+static const Color C_TEXT_NUM   = C(0.870f, 0.920f, 0.885f, 1.0f);
+static const Color C_TEXT_TAG   = C(0.640f, 0.710f, 0.670f, 1.0f);
+static const Color C_TEXT_DIM   = C(0.510f, 0.590f, 0.550f, 1.0f);
+static const Color C_GREEN      = C(0.250f, 0.950f, 0.450f, 1.0f);
 static const Color C_CLOSE_H    = C(0.753f, 0.271f, 0.243f, 1.0f);
 static const Color C_SHADOW     = C(0.0f, 0.0f, 0.0f, 0.55f);
 
@@ -204,7 +204,7 @@ varying vec2 vUV;
 varying vec4 vColor;
 uniform sampler2D uFont;
 void main() {
-    float a = texture2D(uFont, vUV).a;
+    float a = texture2D(uFont, vUV).r;
     gl_FragColor = vec4(vColor.rgb * vColor.a, vColor.a) * a;
 }
 )";
@@ -1169,28 +1169,26 @@ static void drawGUI() {
                           1.5f, col, tabLabels[i]);
     }
 
-    // Square numbers and tags
+    // Every option gets a visible icon and label immediately on panel open.
+    // The animated preview may play behind the icon, but selection never hides it.
     if (showSquares) {
-        const char* tags[2] = {"HORN", "SWORD"};
+        const char* meterTags[2] = {"HORN", "SWORD"};
         const char* fxTags[2] = {"FIRE", "CROWN"};
-        const char* nums[2] = {"01", "02"};
-        for (int i = 1; i < 2; i++) {   // slot 0 contains the animated preview
+        const char* meterIcons[2] = {"H", "S"};
+        const char* fxIcons[2] = {"F", "C"};
+        for (int i = 0; i < 2; i++) {
             float sx = SQ_PAD_X + i * (SQ_SIZE + SQ_GAP);
             float sy = TITLE_H + TABS_H + SQ_PAD_Y;
-            addTextCenteredXY(sx + SQ_SIZE * 0.5f, sy + SQ_SIZE * 0.5f - 12.0f,
-                              3.0f, C_TEXT_NUM, nums[i]);
-            const char* tag = (UI.tab == 0) ? tags[i] : fxTags[i];
-            addTextCenteredXY(sx + SQ_SIZE * 0.5f, sy + SQ_SIZE * 0.5f + 18.0f,
-                              1.5f, C_TEXT_TAG, tag);
-        }
-
-        // The first card previews the second tab's selected visual type.
-        if (UI.tab == 0 || UI.tab == 2) {
-            float sx0 = SQ_PAD_X;
-            float sy0 = TITLE_H + TABS_H + SQ_PAD_Y;
-            const char *firstTag = UI.tab == 0 ? "HORN" : "FIRE";
-            addTextCenteredXY(sx0 + SQ_SIZE * 0.5f, sy0 + SQ_SIZE - 12.0f,
-                              1.5f, C_GREEN, firstTag);
+            const float cx = sx + SQ_SIZE * 0.5f;
+            const float cy = sy + SQ_SIZE * 0.5f;
+            const char* icon = (UI.tab == 0) ? meterIcons[i] : fxIcons[i];
+            const char* tag = (UI.tab == 0) ? meterTags[i] : fxTags[i];
+            addTextCenteredXY(cx, cy - 18.0f, 5.0f,
+                              (UI.square[UI.tab] == i) ? C_GREEN : C_TEXT_NUM, icon);
+            addTextCenteredXY(cx, cy + 37.0f, 1.8f,
+                              (UI.square[UI.tab] == i) ? C_GREEN : C_TEXT_TAG, tag);
+            if (UI.square[UI.tab] == i)
+                addTextCenteredXY(cx, sy + SQ_SIZE - 12.0f, 1.0f, C_GREEN, "SELECTED");
         }
     }
 
