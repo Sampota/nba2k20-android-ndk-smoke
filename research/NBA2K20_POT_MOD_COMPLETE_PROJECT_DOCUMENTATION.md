@@ -946,3 +946,88 @@ The function constructs its data by traversing history events. This supports usi
 **Still requires runtime validation:** prediction readiness/latency/reset behavior on each shot; event ordering and one-shot correlation; whether the made/missed events represent the final scoring outcome in all cases; ShotOutcomePhysics flag availability after those events; and shot-type/user-controlled actor scope.
 
 Next phase should be read-only runtime telemetry using a separate diagnostic candidate, not a gameplay-feature patch. Keep v95.3 and v95.4 untouched.
+
+
+## 27. v96 read-only runtime telemetry candidate — ARM64 build verified (2026-12-10)
+
+**Status:** Diagnostic plugin compiled and passed static artifact checks. It has **not** yet been installed or gameplay-tested on the user's phone. The next validation step requires the user to run controlled shots with this temporary plugin and retrieve its CSV file.
+
+### Isolated branch and protected baseline
+
+- Diagnostic branch: \`diag/v96-shot-prediction-telemetry\`
+- Branch head / build source commit: \`50820747860889d7189ea2ad6e29d33bec4584b1\`
+- Branch was created from the v95.3 working source commit \`8708de91d919e70cd67f823d0138f038faf2644c\`.
+- Source files changed on the diagnostic branch: \`src/shotmeter_dobby_v91_selectable.cpp\`, \`CMakeLists.txt\`, and the branch's \`.github/workflows/pot-mod-main-elf-injection.yml\`.
+- The v95.3 working branch/backup was not changed. v95.4 was not changed.
+- No new shot/miss SFX playback, prediction UI, or terminal feedback was implemented in this candidate. It records evidence only.
+
+### Diagnostic instrumentation added
+
+All diagnostic hooks are Dobby hooks installed by the existing plugin. The original functions are forwarded exactly once; the diagnostic code does not change the game result.
+
+| Event code in CSV | Probe | What it records |
+|---:|---|---|
+| 1 | Existing \`PHY_LaunchShotBalancedDiceRoll\` proxy | Actor/ball pointers, shot type, timing, bank-shot flag, incoming chance and chance passed to the original function |
+| 2 | Existing \`EVT_UserShotReleased\` proxy | Release actor, timing, and event floats |
+| 3 | \`Phy_UpdateBallPrediction\` | After the original prediction update, whether the current ball is an active prediction and the value returned by \`PHY_GetPredictedShotMade\`; first/change samples and periodic samples |
+| 4 | \`EVT_ShotMade\` | Candidate final made event and current ball bounce counts |
+| 5 | \`EVT_ShotMissed\` | Candidate final missed event and current ball bounce counts |
+| 6 | \`EVT_BallStruckRim\` | Rim-contact event and ball pointer/count snapshot |
+| 7 | \`EVT_BallHitBackboard\` | Backboard-contact event and ball pointer/count snapshot |
+| 8 | \`ShotOutcomePhysics_GetShotPhysics\` | Pointer-relative RimWasHit, BigBounce, AirBall, Swish, RightThrough, HitBackboardFirst, and HitBackboard values when this accessor is called |
+
+The new hook candidates are guarded by four-instruction fingerprints derived from the verified clean ELF. The prediction getter helpers are fingerprint-checked before being called. If a target fingerprint does not match, that hook is skipped rather than patched.
+
+### CSV output
+
+- Output path: \`/storage/emulated/0/Android/data/com.t2ksports.nba2k20and/files/POT_MOD_SHOT_DIAG.csv\`
+- The callbacks publish fixed-size records to a bounded 512-record ring; a separate worker writes the CSV outside the game callbacks.
+- Rows include a diagnostic shot ID and actor/ball pointer values to help associate launch, prediction, contact, and terminal events.
+- The event-code mapping is shown in the table above.
+- The CSV is intended to be retrieved with MT Manager from the app's \`Android/data/com.t2ksports.nba2k20and/files/\` folder after gameplay.
+- If the app-specific external folder cannot be opened by the process, the writer logs an open failure to Android logcat; file output still needs on-device confirmation.
+
+### Build and artifact verification
+
+- GitHub Actions run: \`48442742961\` — **completed successfully**.
+- Run URL: https://github.com/Sampota/nba2k20-android-ndk-smoke/actions/runs/48442742961
+- Diagnostic artifact ID: \`16353060725\`
+- Artifact: \`pot-mod-v96-shot-prediction-read-only-diagnostic-arm64\`
+- GitHub artifact ZIP size: 437,035 bytes; SHA-256: \`af2b44f7f3f64aebb21649c1e9ad3caf766df853cf7ffd2c4cb68ca0d59c5f38\`
+- Extracted plugin: \`libshotmeter-v95-diag.so\`; 1,446,264 bytes.
+- Plugin SHA-256: \`32137420c97af5098d9a9e7797b8bdabbc2e4fb31e229a19353e790c9e1ade5a\`.
+- ELF: 64-bit little-endian AArch64 shared object; Android API floor 21; NDK 30.0.16248370.
+- SONAME: \`libshotmeter.so\`.
+- Required exports verified: \`Shotmeter_GetApi\`, \`Agent_OnAttach\`, \`Agent_OnUnload\`, \`JNI_OnLoad\`, \`shotmeter_plugin_set_selection\`.
+- \`DobbyHook\` is a local symbol in the plugin. Dynamic dependencies contain Android system libraries and \`libc++_shared.so\`, but no separate Dobby shared library.
+- Static checks and ZIP integrity passed.
+
+### MT Manager plugin-only replacement package
+
+A convenience ZIP was created with exactly one file at the normal APK path:
+
+- Package: \`POT_MOD_v96_READ_ONLY_SHOT_DIAGNOSTIC_PLUGIN_ONLY.zip\`
+- Internal path: \`lib/arm64-v8a/libshotmeter.so\`
+- ZIP size: 437,035 bytes.
+- ZIP SHA-256: \`da0e1806b36333e215ae5136c23154b093983fecb3595f68526e5f5837ee17d3\`.
+- The packaged \`libshotmeter.so\` is byte-identical to the CI plugin output.
+
+Use only as a temporary replacement of \`lib/arm64-v8a/libshotmeter.so\` in a **copy** of the user's already-working v95.3 APK. Keep the v95.3 patched \`libnba2k20_clean_opt.so\` unchanged. Do not add a third library and do not install this diagnostic plugin as a permanent production build.
+
+### Probability behavior carried forward without alteration
+
+This diagnostic candidate intentionally retains the v95.3 source's existing \`balanced_dice_proxy\` and probability mapping unchanged. Therefore:
+- It does not generate a second RNG roll.
+- It logs original and applied chance values for analysis.
+- It retains the inherited mapping, including Excellent = 97% in the current source; it does **not** implement the newer 100% Excellent target.
+- It does not change the existing grade table, forced-outcome flags, game difficulty, physics, or SFX behavior.
+
+The distinction between retaining the grade table as an intentional chance input and passing through the game's untouched chance remains a separate product decision before any production probability edit.
+
+### Validation boundary and next step
+
+**Verified:** source branch isolation, successful ARM64 CI build, plugin architecture/SONAME/dependencies/exports, embedded Dobby symbol, artifact hashes, and ZIP contents.
+
+**Not verified yet:** startup on the user's game, whether all Dobby hooks register on-device, whether the prediction CSV opens successfully, actual event ordering and shot-ID correlation, prediction delay/reset behavior, and final collision/physics flags during gameplay.
+
+Next action is a controlled on-device diagnostic run. Do not interpret a successful CI build as proof of runtime hook success or accurate final outcome classification.
