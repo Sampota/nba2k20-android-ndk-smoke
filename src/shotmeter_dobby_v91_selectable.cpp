@@ -445,6 +445,28 @@ static bool grade_validation_self_test(uint32_t *case_count) {
     return checked == 23;
 }
 
+#if defined(SHOTMETER_BUILD_V95_DIAGNOSTIC)
+enum ShotDiagEvent : int32_t {
+    kShotDiagLaunch = 1,
+    kShotDiagRelease = 2,
+    kShotDiagPrediction = 3,
+    kShotDiagMade = 4,
+    kShotDiagMissed = 5,
+    kShotDiagRim = 6,
+    kShotDiagBackboard = 7,
+    kShotDiagPhysics = 8
+};
+static uint32_t shot_diag_read_u32(const void *base, size_t offset);
+static void shot_diag_record(
+    int32_t event_type, uint64_t shot_id, uintptr_t actor, uintptr_t ball,
+    uintptr_t extra, int32_t timing, int32_t shot_type, int32_t argument,
+    uint32_t valid, uint32_t predicted, uint32_t rim_bounces,
+    uint32_t board_bounces, uint32_t flag_rim, uint32_t flag_big_bounce,
+    uint32_t flag_airball, uint32_t flag_swish, uint32_t flag_right_through,
+    uint32_t flag_backboard_first, uint32_t flag_backboard,
+    float value_a, float value_b);
+#endif
+
 __attribute__((noinline))
 static void balanced_dice_proxy(void *actor, void *ball, int32_t shot_type,
                                 float original_chance, bool bank_shot,
@@ -603,17 +625,6 @@ static void *resolve(void *handle, const char *name) {
 static constexpr const char *kShotDiagPath =
     "/storage/emulated/0/Android/data/com.t2ksports.nba2k20and/files/POT_MOD_SHOT_DIAG.csv";
 static constexpr uint32_t kShotDiagCapacity = 512U;
-
-enum ShotDiagEvent : int32_t {
-    kShotDiagLaunch = 1,
-    kShotDiagRelease = 2,
-    kShotDiagPrediction = 3,
-    kShotDiagMade = 4,
-    kShotDiagMissed = 5,
-    kShotDiagRim = 6,
-    kShotDiagBackboard = 7,
-    kShotDiagPhysics = 8
-};
 
 struct ShotDiagRecord {
     uint64_t time_ns;
