@@ -834,3 +834,115 @@ Phase 2 must use the exact clean target ELF (expected reference hash recorded in
 - v95.3 source backup and known-good pair remain untouched.
 - v95.4 remains a separate GUI-text candidate; its only source change is the GUI text-size adjustment and it remains pending the user's device validation.
 - No new v96.0 source change or build was created by this audit.
+
+
+## 26. Phase 2 clean-ELF verification — prediction, RNG, and outcome symbols (2026-12-10)
+
+**Status:** Static ELF identity, exported-symbol, and disassembly checks completed against the clean main-library file found in the user's Library. No original file was changed.
+
+### Exact clean ELF identity
+
+- File: Library item \`/libnba2k20_clean_opt.so\`
+- Size: 46,350,512 bytes
+- SHA-256: \`f0b31d2050700e3d49ba53b0c6a1ce4896137e07e77b7aeed2066ebbf1de4d09\`
+- ELF: ELF64, little-endian, AArch64 shared object
+- Build ID: \`e8317c4f978861414000a5851641ad5543f7fc6b\`
+- SONAME: \`libnba_clean_opt.so\`
+
+The SHA-256 matches the clean-library preservation reference in Section 3. The inspection was performed against a materialized working copy, not by altering the Library item.
+
+### Confirmed shot RNG and launch-time outcome path
+
+The following exported functions and addresses match the exact ELF:
+
+| Symbol | Address | Static finding |
+|---|---:|---|
+| \`HUR_CalculateShotChance\` | \`0x120c478\` | Shot-chance calculation entry |
+| \`HUR_CalculateShotRoll\` | \`0x120920c\` | Native shot-roll helper |
+| \`PHY_LaunchShot\` | \`0x1354d30\` | Common launch body |
+| \`PHY_LaunchShotBalancedDiceRoll\` | \`0x1354ec0\` | 16-byte wrapper; sets flag bit 3 and branches into common launch body |
+| \`PHY_LaunchShotForceBalancedDiceRoll\` | \`0x1354ed0\` | Wrapper that sets forced make/miss flag bits before entering common launch body |
+| \`Phy_DetermineShotSimulationOutcome\` | \`0x135b550\` | Native chance-vs-roll decision and launch-outcome store |
+
+Disassembly of \`Phy_DetermineShotSimulationOutcome(float, AI_NBA_ACTOR*, unsigned int)\` confirms:
+
+- Flag bit 5 forces a make; flag bit 6 forces a miss.
+- If flag bit 3 is set, it calls \`HUR_CalculateShotRoll\`; otherwise it obtains a value through the game's \`VCRANDOM_GENERATOR\` and \`ComputeUniformDeviate\`.
+- The native function compares its random value with the incoming chance (\`random < chance\` is the make path).
+- It stores the resulting launch-time make/miss value at main-module base + \`0x3814f58\` (the previously identified \`0x3814bb0 + 0x3a8\` location).
+
+This confirms that the original game performs the random draw and decision. It also confirms why the existing plugin's probability hook matters: the current \`balanced_dice_proxy\` changes the chance argument before forwarding the call. It does not generate a second roll, but it does change the chance used by the native roll.
+
+### Confirmed predicted-ball simulation path
+
+The following symbols and addresses match the exact ELF:
+
+| Symbol | Address | Static finding |
+|---|---:|---|
+| \`Phy_UpdateBallPhysics\` | \`0x13533fc\` | Physics update path |
+| \`Phy_UpdateBallPrediction\` | \`0x1354034\` | Advances a simulated future-ball trajectory |
+| \`Phy_ValidateBallPrediction\` | \`0x13542bc\` | Validates predicted trajectory against live ball position |
+| \`Phy_InitBallPrediction\` | \`0x1354438\` | Initializes prediction context for a ball |
+| \`PHY_IsBallPrediction\` | \`0x135441c\` | Checks active prediction context for the ball |
+| \`PHY_GetPredictedShotMade\` | \`0x135f1dc\` | Reads predicted-shot result field |
+| \`PHY_GetTotalPredictedRimBounces\` | \`0x135f1a8\` | Reads two predicted rim-bounce counters |
+| \`PHY_IsShotGoingIn\` | \`0x1356bf4\` | Transient live-ball helper; not terminal outcome |
+
+Disassembly shows \`Phy_UpdateBallPhysics\` calls \`Phy_UpdateBallPrediction\` during physics updates. The prediction routine advances a cloned/simulated ball state, tracks future samples, and updates the predicted-shot-made field at base + \`0x3815354\` (prediction context base + \`0x2f4\`). The getter simply returns this field.
+
+**Interpretation:** \`PHY_GetPredictedShotMade\` is a candidate for the proposed early \`LIKELY MAKE / LIKELY MISS\` indicator because it reflects a ball-trajectory prediction, not the launch-time RNG value itself. Static analysis does not yet prove the precise first-valid time, reset semantics for every new shot, whether the result can be revised, or how long a prior value might remain visible. Runtime per-shot telemetry must establish those conditions before the UI treats 0 or 1 as a valid prediction. Use \`PHY_IsBallPrediction(ball)\` and the matching active ball identity as part of the validation, and preserve a neutral WAITING state when validity cannot be established.
+
+Predicted rim-bounce counters are available at base + \`0x3815348\` and +\`0x381534c\`. They can be supporting evidence only; they do not independently prove a final rim-contact miss.
+
+### Confirmed shot event and physical-contact candidates
+
+These exported event functions exist in the target ELF:
+
+| Symbol | Address | Intended role to validate |
+|---|---:|---|
+| \`EVT_ShotMade\` | \`0x11e8034\` | Candidate authoritative made-shot event |
+| \`EVT_ShotMissed\` | \`0x1124294\` | Candidate authoritative missed-shot event |
+| \`EVT_BallStruckRim\` | \`0x11e5010\` | Rim-contact event |
+| \`EVT_BallHitBackboard\` | \`0x11e4cd4\` | Backboard-contact event |
+| \`History_HandleBallHitRimEvent\` | \`0x14b24a4\` | Records rim contact in history |
+| \`History_HandleBallHitBackboardEvent\` | \`0x14b2568\` | Records backboard contact in history |
+
+Additional ball counters verified from disassembly:
+
+- Current backboard bounce count reads from \`AI_BALL + 0x1b0\` via the ball-pointer global at main-module base + \`0x25eddf0\`.
+- Current rim bounce count is read from \`AI_BALL + 0x1c8\` by the ShotOutcomeType condition helper.
+- \`PHY_IsShotGoingIn\` and \`DirectorCondition_ShotOutcomeType_WillMakeBasket\` depend on live-ball state and must not be used alone as the terminal result.
+
+The shot-made/missed and collision event addresses are **candidate hooks**, not yet proven to fire in the exact desired order for every jumpshot. Runtime logging must verify one per-shot association and ensure that a collision does not trigger SFX before the terminal event.
+
+### ShotOutcomePhysics accessors — corrected pointer-relative interpretation
+
+The target contains:
+
+- \`ShotOutcomePhysics_GetShotPhysics(HISTORY_EVENT const*)\` at \`0x14ead98\`.
+- The function returns an address based on the physics-outcome data area at \`0x28f0164\`, with a +4-byte adjustment in the returned pointer.
+- Named Director condition accessors read fields relative to the pointer returned by this function. Confirmed accessor field offsets are:
+
+| Accessor | Returned-structure offset |
+|---|---:|
+| \`DirectorCondition_ShotPhysicsType_RimWasHit\` | \`+0x04\` |
+| \`DirectorCondition_ShotPhysicsType_BigBounce\` | \`+0x10\` |
+| \`DirectorCondition_ShotPhysicsType_AirBall\` | \`+0x14\` |
+| \`DirectorCondition_ShotPhysicsType_Swish\` | \`+0x18\` |
+| \`DirectorCondition_ShotPhysicsType_RightThrough\` | \`+0x1c\` |
+| \`DirectorCondition_ShotPhysicsType_HitBackboardFirst\` | \`+0x20\` |
+| \`DirectorCondition_ShotPhysicsType_HitBackboard\` | \`+0x24\` |
+
+The accessor symbols themselves are confirmed at \`0x1c62b00\`, \`0x1c62b24\`, \`0x1c62b40\`, \`0x1c62b5c\`, \`0x1c62b78\`, \`0x1c62bb0\`, and \`0x1c62b94\`, respectively.
+
+**Correction to the earlier raw-global-offset notes:** do not interpret the original absolute addresses \`0x28f0178\`–\`0x28f0188\` as the respective AirBall/Swish/RightThrough/HitBackboard fields without accounting for the returned-pointer +4 adjustment. Use the named accessors or offsets relative to the returned structure pointer; do not hard-code the earlier raw absolute field addresses.
+
+The function constructs its data by traversing history events. This supports using the physics record after the relevant shot-history events are populated, but does not establish when those fields are ready during live play. Confirm availability at the made/missed event before using them for sound classification.
+
+### Phase 2 exit status
+
+**Confirmed by static ELF inspection:** exact clean-library hash/Build ID, key symbol addresses/signatures, launch-time RNG flow, the prediction simulation/getter path, made/missed and rim/backboard event candidates, ball bounce counters, and pointer-relative ShotOutcomePhysics accessors.
+
+**Still requires runtime validation:** prediction readiness/latency/reset behavior on each shot; event ordering and one-shot correlation; whether the made/missed events represent the final scoring outcome in all cases; ShotOutcomePhysics flag availability after those events; and shot-type/user-controlled actor scope.
+
+Next phase should be read-only runtime telemetry using a separate diagnostic candidate, not a gameplay-feature patch. Keep v95.3 and v95.4 untouched.
