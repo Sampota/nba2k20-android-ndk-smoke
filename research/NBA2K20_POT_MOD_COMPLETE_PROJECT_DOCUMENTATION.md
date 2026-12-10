@@ -552,3 +552,30 @@ The repository files were located and read as base64 without altering their cont
 - `Open src/brick-on-metal-sound-effect12.mp3` (blob `962e180506ddc116b317d64fd1422e3b88f4c24b`) is the rim/backboard miss sound; requested filename is `Open src/brick.mp3`.
 
 The filenames have not yet been moved/renamed in the repository. The binary data is unchanged; the rename is pending a repository-tree move operation. No audio transcoding or asset-content edit is intended.
+
+
+## 22. v95.4 GUI text-size adjustment (2026-12-10)
+
+### Scope
+- Reduced all Shotmeter GUI text to 90% of the v95.3 rendered size using one shared `GUI_TEXT_SCALE` factor.
+- Applied the factor consistently to glyph rendering, measured text widths, centered vertical placement, centered XY placement, and the SFX option row's manual vertical offset.
+- Panel size, tabs/cards, hitboxes/touch targets, gameplay hooks, RNG, physics, and audio behavior were not changed.
+- v95.3 remains the known-good device-tested baseline; v95.4 is a build candidate pending the user's on-device check.
+
+### Source and build
+- Source commit: `a2018fb511d9c30100c2518a6dd21ce5467a184c`
+- Changed source file: `src/SHOTMETER_GUI.cpp` only.
+- CI workflow run: `48436136386` — completed successfully.
+- ARM64 native build, generated font atlas, host-object checks, and plugin ABI inspection passed.
+- Build artifact: `pot-mod-v95.3-crown-font-audio-preview-arm64` (workflow artifact name retained from the existing workflow configuration; this run contains the v95.4 source commit).
+
+### Plugin-only package
+- `libshotmeter.so`: 1,390,776 bytes; SHA-256 `9814a36492f886091efac73a2d9503a0ef3b22997ba39dacfe4d0e9a4bd01724`.
+- ELF64 AArch64; SONAME `libshotmeter.so`.
+- Verified exports: `Shotmeter_GetApi`, `Agent_OnAttach`, `Agent_OnUnload`, `JNI_OnLoad`, and `shotmeter_plugin_set_selection`.
+- Plugin-only ZIP: `POT_MOD_v95.4_GUI_TEXT_FIX_PLUGIN_ONLY.zip`; ZIP SHA-256 `28c3764e2c70a89b5857d3dbfd545e5b44ee33ce03b3157fe3ff7ba7627f1d24`.
+- Intended use: replace only `lib/arm64-v8a/libshotmeter.so` in the user's already-working v95.3 APK. Keep `libnba2k20_clean_opt.so` unchanged; do not add a third library.
+
+### Validation boundary
+- CI build and static ELF/ABI checks passed.
+- The v95.4 plugin has not yet been installed or tested in gameplay. Do not mark it device-validated until the user confirms the GUI appearance and functionality.
