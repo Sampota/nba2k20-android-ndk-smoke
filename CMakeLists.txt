@@ -1141,6 +1141,33 @@ set_target_properties(shotmeter_dobby_v94_selectable_fps_agent PROPERTIES
     OUTPUT_NAME "shotmeter-v94" NO_SONAME YES
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 
+# v96 read-only shot prediction/outcome telemetry diagnostic candidate.
+# Builds from the known-good selectable plugin source on an isolated branch.
+set(_shotmeter_dobby_v95_diag_agent_map
+    "\${CMAKE_CURRENT_BINARY_DIR}/shotmeter-agent-dobby-v95-diag.map.txt")
+file(WRITE "\${_shotmeter_dobby_v95_diag_agent_map}"
+    "{ global: Agent_OnAttach; Agent_OnUnload; JNI_OnLoad; shotmeter_plugin_*; Shotmeter_GetApi; local: *; };")
+add_library(shotmeter_dobby_v95_diag_agent SHARED
+    src/shotmeter_dobby_v91_selectable.cpp src/SHOTMETER_GUI.cpp
+    src/overlay_core.cpp src/sword_meter.cpp src/crown_animation.cpp)
+target_link_libraries(shotmeter_dobby_v95_diag_agent PRIVATE
+    dobby_static \${android_log} \${android_dl} \${android_egl} \${android_glesv3}
+    \${android_opensles} c++_shared)
+target_include_directories(shotmeter_dobby_v95_diag_agent PRIVATE include)
+target_compile_features(shotmeter_dobby_v95_diag_agent PRIVATE cxx_std_17)
+target_compile_definitions(shotmeter_dobby_v95_diag_agent PRIVATE
+    SHOTMETER_BUILD_V94=1 SHOTMETER_BUILD_V95_DIAGNOSTIC=1)
+target_compile_options(shotmeter_dobby_v95_diag_agent PRIVATE
+    -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-but-set-variable
+    -Wno-unused-parameter -fvisibility=hidden)
+target_link_options(shotmeter_dobby_v95_diag_agent PRIVATE
+    \${_shadowhook_arch_link_flags} -Wl,-soname,libshotmeter.so -Wl,--no-as-needed
+    -Wl,--exclude-libs,ALL -Wl,--gc-sections
+    "-Wl,--version-script=\${_shotmeter_dobby_v95_diag_agent_map}")
+set_target_properties(shotmeter_dobby_v95_diag_agent PROPERTIES
+    OUTPUT_NAME "shotmeter-v95-diag" NO_SONAME YES
+    CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+
 # The main-library host is compiled as position-independent AArch64 objects.
 # tools/inject_pot_mod_into_main_elf.py links these into a new PT_LOAD segment
 # of the original full-size game ELF; no proxy/wrapper library is emitted.
