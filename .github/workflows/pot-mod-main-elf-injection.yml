@@ -2,7 +2,7 @@ name: POT MOD in-place main ELF injection objects
 
 on:
   push:
-    branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev, pot-mod-v94-4-gles3-gui-fix, pot-mod-v94-5-row-primary-fix]
+    branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev, pot-mod-v94-4-gles3-gui-fix, pot-mod-v94-5-row-primary-fix, diag/v96-shot-prediction-telemetry]
   pull_request:
     branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev]
   workflow_dispatch:
@@ -69,7 +69,7 @@ jobs:
       - name: Build main-host objects and separate shotmeter plugin
         run: |
           cmake --build build-android --config Release --parallel 2 \
-            --target pot_mod_main_host_inject_objects shotmeter_dobby_v91_selectable_agent shotmeter_dobby_v92_touch_gui_agent shotmeter_dobby_v93_gui_nav_safety_agent shotmeter_dobby_v94_selectable_fps_agent
+            --target pot_mod_main_host_inject_objects shotmeter_dobby_v91_selectable_agent shotmeter_dobby_v92_touch_gui_agent shotmeter_dobby_v93_gui_nav_safety_agent shotmeter_dobby_v94_selectable_fps_agent shotmeter_dobby_v95_diag_agent
 
       - name: Inspect host objects and plugin ABI
         shell: bash
@@ -127,6 +127,23 @@ jobs:
            strings "$PLUGIN_V94" | grep -F "direct value-tap hook installed"
           strings "$PLUGIN_V94" | grep -F "TargetFramerate_Get"
           readelf -d "$PLUGIN_V94"
+          echo "v96 read-only prediction diagnostic plugin ELF validation:"
+          PLUGIN_DIAG="build-android/libshotmeter-v95-diag.so"
+          test -s "$PLUGIN_DIAG"
+          readelf -h "$PLUGIN_DIAG" | grep -E "Class:|Machine:"
+          readelf -h "$PLUGIN_DIAG" | grep -q "Machine:.*AArch64"
+          readelf -d "$PLUGIN_DIAG" | grep -F "Library soname: [libshotmeter.so]"
+          readelf --dyn-syms --wide "$PLUGIN_DIAG" | grep -F "Shotmeter_GetApi"
+          readelf --dyn-syms --wide "$PLUGIN_DIAG" | grep -F "Agent_OnAttach"
+          strings "$PLUGIN_DIAG" | grep -F "POT_MOD_SHOT_DIAG.csv"
+          strings "$PLUGIN_DIAG" | grep -F "v96 diagnostic hook installed"
+
+      - name: Upload read-only v96 diagnostic plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: pot-mod-v96-shot-prediction-read-only-diagnostic-arm64
+          path: build-android/libshotmeter-v95-diag.so
+          if-no-files-found: error
 
       - name: Upload in-place injection inputs
         uses: actions/upload-artifact@v4
