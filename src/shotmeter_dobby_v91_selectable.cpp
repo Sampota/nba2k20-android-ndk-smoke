@@ -614,6 +614,7 @@ static void *resolve(void *handle, const char *name) {
  * rolls, physics, shot outcomes, or audio. The worker writes a CSV outside the
  * game callbacks so hooks only publish fixed-size records to a bounded ring.
  */
+// Prefer the user-visible Downloads folder; retain app-specific fallback for scoped-storage denial.
 static constexpr const char *kShotDiagPath =
     "/storage/emulated/0/Download/POT_MOD_SHOT_DIAG.csv";
 static constexpr const char *kShotDiagFallbackPath =
