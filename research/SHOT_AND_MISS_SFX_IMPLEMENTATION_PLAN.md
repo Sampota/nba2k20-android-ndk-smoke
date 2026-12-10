@@ -122,3 +122,40 @@ This is useful as a hypothesis for shared hook coverage, but validate the common
 - No shotmeter added to layups or floaters.
 - No third custom library, injector APK, or additional runtime component.
 - No gameplay SFX implementation in this documentation-only step.
+
+
+## 9. Shot-quality probability and native RNG decision
+
+The user approved the following target probability model for the shot-and-miss design:
+
+| Release grade | Intended make probability |
+|---|---:|
+| Excellent / Perfect | 100% |
+| Slightly Early A+ | 67% |
+| Slightly Early A | 51% |
+| Slightly Early A− | 35% |
+| Slightly Early B | 17.5% |
+| Slightly Early C+ | 5% |
+| Slightly Late | Same grade-based values as the corresponding Slightly Early grade |
+| Very Early | 0% |
+| Very Late | 0% |
+
+The user explicitly requires Excellent to remain 100%, and Very Early / Very Late to remain 0%. Do not rebalance these values without asking.
+
+### Use the game's existing RNG — do not add a second roll
+The roulette analogy explains the probability split: for a 67% A+ shot, conceptually 67 of 100 outcomes are makes and 33 are misses. A 0–99 integer example (0–66 make, 67–99 miss) is illustrative only. **Do not implement a new random-number generator or roll a second time.** Read/observe the game's existing chance, roll, and authoritative make/miss result. Never reroll, force, or override the result.
+
+### Verify what Shot Quality means
+These percentages are the user-approved target model from the Shot Quality grades discussed. It remains unverified whether the displayed Shot Quality percentage is the exact internal make probability used by `HUR_CalculateShotChance`. Verify the relationship against the exact target ELF and runtime data before treating the displayed number as the game's actual probability. A displayed quality rating must not be assumed to be a true probability without evidence.
+
+### Timing eligibility and SFX rules
+- Only Slightly Early and Slightly Late user-controlled jumpshots are eligible for miss SFX.
+- Excellent / Perfect (100% intended make) is silent.
+- Very Early / Very Late (0% intended make) are not SFX-eligible; no `brick.mp3` or `fahh.mp3` for those grades.
+- For eligible Slightly Early/Late shots, native make = silent.
+- Native miss + confirmed airball = `fahh.mp3`.
+- Native miss + confirmed rim/backboard contact = `brick.mp3`.
+- Ambiguous, blocked, deflected, or unconfirmed outcome = silent.
+- At most one sound per shot. Preserve the game's original probability, RNG, forced-outcome flags, difficulty, and physics.
+
+This is a documentation update only. Do not implement hooks or change either library until separately requested and the verification gates in this plan are satisfied.
