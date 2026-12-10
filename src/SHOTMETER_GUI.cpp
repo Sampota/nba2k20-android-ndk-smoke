@@ -89,6 +89,7 @@ static const Color C_SHADOW     = C(0.0f, 0.0f, 0.0f, 0.55f);
 // =====================================================================================
 //  FONT (5x7 bitmap, each char = 7 rows, bits 4..0 = cols 0..4)
 // Smooth proportional Arimo Bold atlas (Arial-compatible metrics).
+static constexpr float GUI_TEXT_SCALE = 0.90f; // Slightly reduce all GUI labels uniformly.
 static constexpr float FONT_CAP_DESIGN_UNITS = 7.0f;
 static constexpr int FONT_TEX_W = static_cast<int>(kArimoBoldAtlasWidth);
 static constexpr int FONT_TEX_H = static_cast<int>(kArimoBoldAtlasHeight);
@@ -106,7 +107,7 @@ static const ArimoBoldGlyph* findFontGlyph(char value) {
 
 static float measureTextDesignWidth(const char* text, float charScale) {
     if (!text) return 0.0f;
-    const float glyphScale = charScale * FONT_CAP_DESIGN_UNITS /
+    const float glyphScale = charScale * GUI_TEXT_SCALE * FONT_CAP_DESIGN_UNITS /
                              static_cast<float>(kArimoBoldCapHeight);
     float width = 0.0f;
     for (const char* p = text; *p; ++p) {
@@ -699,7 +700,7 @@ static void addText(float dx, float dy, float charScale, Color c, const char* st
     if (!str || !str[0]) return;
     float px, py;
     designToPx(dx, dy, px, py);
-    const float glyphScale = charScale * G.scale * FONT_CAP_DESIGN_UNITS /
+    const float glyphScale = charScale * GUI_TEXT_SCALE * G.scale * FONT_CAP_DESIGN_UNITS /
                              static_cast<float>(kArimoBoldCapHeight);
     const float capTopGL = G.H - py;
     float cursor = 0.0f;
@@ -737,12 +738,12 @@ static void addTextCentered(float dcx, float dy, float charScale, Color c, const
 
 // Add text with its center on design y (top-left y computed).
 static void addTextCenteredY(float dx, float dcy, float charScale, Color c, const char* str) {
-    const float totalH = FONT_CAP_DESIGN_UNITS * charScale;
+    const float totalH = FONT_CAP_DESIGN_UNITS * charScale * GUI_TEXT_SCALE;
     addText(dx, dcy - totalH * 0.5f, charScale, c, str);
 }
 static void addTextCenteredXY(float dcx, float dcy, float charScale, Color c, const char* str) {
     const float totalW = measureTextDesignWidth(str, charScale);
-    const float totalH = FONT_CAP_DESIGN_UNITS * charScale;
+    const float totalH = FONT_CAP_DESIGN_UNITS * charScale * GUI_TEXT_SCALE;
     addText(dcx - totalW * 0.5f, dcy - totalH * 0.5f, charScale, c, str);
 }
 
@@ -912,7 +913,7 @@ static void drawGUI() {
             drawRoundRect(14.0f + 10.0f, oy_i + (optH - 12.0f) * 0.5f, 12, 12, 6, 6,
                           sel ? C_GREEN : C(0.09f, 0.09f, 0.10f, 1.0f), dotC, 1.0f,
                           C(0,0,0,0), 0, 0, 0);
-            addText(14.0f + 30.0f, oy_i + (optH - FONT_CAP_DESIGN_UNITS * 2.0f) * 0.5f,
+            addText(14.0f + 30.0f, oy_i + (optH - FONT_CAP_DESIGN_UNITS * 2.0f * GUI_TEXT_SCALE) * 0.5f,
                     2.0f, sel ? C(0.878f, 0.910f, 0.886f, 1.0f) : C(0.784f, 0.784f, 0.808f, 1.0f),
                     sfxLabels[i]);
         }
