@@ -615,6 +615,8 @@ static void *resolve(void *handle, const char *name) {
  * game callbacks so hooks only publish fixed-size records to a bounded ring.
  */
 static constexpr const char *kShotDiagPath =
+    "/storage/emulated/0/Download/POT_MOD_SHOT_DIAG.csv";
+static constexpr const char *kShotDiagFallbackPath =
     "/storage/emulated/0/Android/data/com.t2ksports.nba2k20and/files/POT_MOD_SHOT_DIAG.csv";
 static constexpr uint32_t kShotDiagCapacity = 512U;
 
@@ -779,11 +781,23 @@ static void *shot_diag_writer(void *) {
     for (;;) {
         if (fd < 0) {
             fd = open(kShotDiagPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+            const char *opened_path = kShotDiagPath;
+            if (fd < 0) {
+                const int download_error = errno;
+                fd = open(kShotDiagFallbackPath,
+                          O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+                opened_path = kShotDiagFallbackPath;
+                if (fd < 0) {
+                    LOGE("v96 diagnostic CSV open failed: Download=%d fallback=%d",
+                         download_error, errno);
+                } else {
+                    LOGW("v96 diagnostic CSV could not use Download (%d); using app-specific fallback %s",
+                         download_error, kShotDiagFallbackPath);
+                }
+            }
             if (fd >= 0) {
                 (void)write(fd, header, sizeof(header) - 1U);
-                LOGI("v96 diagnostic CSV opened at %s", kShotDiagPath);
-            } else {
-                LOGE("v96 diagnostic CSV open failed: %d", errno);
+                LOGI("v96 diagnostic CSV opened at %s", opened_path);
             }
         }
 
