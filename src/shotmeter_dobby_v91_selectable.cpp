@@ -457,6 +457,9 @@ enum ShotDiagEvent : int32_t {
     kShotDiagPhysics = 8
 };
 static uint32_t shot_diag_read_u32(const void *base, size_t offset);
+static void shot_diag_record_launch(void *actor, void *ball, int32_t shot_type,
+                                   int32_t timing, bool bank_shot,
+                                   float original_chance, float applied_chance);
 static void shot_diag_record(
     int32_t event_type, uint64_t shot_id, uintptr_t actor, uintptr_t ball,
     uintptr_t extra, int32_t timing, int32_t shot_type, int32_t argument,
@@ -548,19 +551,8 @@ static void balanced_dice_proxy(void *actor, void *ball, int32_t shot_type,
     }
 
 #if defined(SHOTMETER_BUILD_V95_DIAGNOSTIC)
-    const uint64_t diagnostic_shot_id =
-        g_shot_diag_next_id.fetch_add(1U, std::memory_order_acq_rel) + 1U;
-    g_shot_diag_active_id.store(diagnostic_shot_id, std::memory_order_release);
-    g_shot_diag_active_actor.store(reinterpret_cast<uintptr_t>(actor), std::memory_order_release);
-    g_shot_diag_active_ball.store(reinterpret_cast<uintptr_t>(ball), std::memory_order_release);
-    g_shot_diag_active_timing.store(timing, std::memory_order_release);
-    g_shot_diag_active_shot_type.store(shot_type, std::memory_order_release);
-    shot_diag_record(
-        kShotDiagLaunch, diagnostic_shot_id,
-        reinterpret_cast<uintptr_t>(actor), reinterpret_cast<uintptr_t>(ball), 0U,
-        timing, shot_type, bank_shot ? 1 : 0, 0U, 0U,
-        shot_diag_read_u32(ball, 0x1c8U), shot_diag_read_u32(ball, 0x1b0U),
-        0U, 0U, 0U, 0U, 0U, 0U, 0U, original_chance, applied_chance);
+    shot_diag_record_launch(actor, ball, shot_type, timing, bank_shot,
+                            original_chance, applied_chance);
 #endif
     const BalancedDiceFn original = g_original_balanced_dice;
     if (original)
@@ -735,6 +727,25 @@ static void shot_diag_record(
     r.value_a = value_a;
     r.value_b = value_b;
     slot.published.store(ticket + 1U, std::memory_order_release);
+}
+
+static void shot_diag_record_launch(void *actor, void *ball, int32_t shot_type,
+                                    int32_t timing, bool bank_shot,
+                                    float original_chance, float applied_chance) {
+    const uint64_t shot_id =
+        g_shot_diag_next_id.fetch_add(1U, std::memory_order_acq_rel) + 1U;
+    const uintptr_t actor_value = reinterpret_cast<uintptr_t>(actor);
+    const uintptr_t ball_value = reinterpret_cast<uintptr_t>(ball);
+    g_shot_diag_active_id.store(shot_id, std::memory_order_release);
+    g_shot_diag_active_actor.store(actor_value, std::memory_order_release);
+    g_shot_diag_active_ball.store(ball_value, std::memory_order_release);
+    g_shot_diag_active_timing.store(timing, std::memory_order_release);
+    g_shot_diag_active_shot_type.store(shot_type, std::memory_order_release);
+    shot_diag_record(
+        kShotDiagLaunch, shot_id, actor_value, ball_value, 0U,
+        timing, shot_type, bank_shot ? 1 : 0, 0U, 0U,
+        shot_diag_read_u32(ball, 0x1c8U), shot_diag_read_u32(ball, 0x1b0U),
+        0U, 0U, 0U, 0U, 0U, 0U, 0U, original_chance, applied_chance);
 }
 
 static void shot_diag_record_contact(int32_t event_type, void *ball,
