@@ -342,3 +342,66 @@ The physics accessor builds its data from shot history, so runtime telemetry mus
 ### Phase 2 result
 
 The clean binary and key static symbols are verified. The next step is **read-only per-shot runtime telemetry** to establish prediction timing and event order. Do not implement the feedback UI or SFX triggers until those timings are understood. Keep v95.3 and v95.4 untouched.
+
+
+## 16. v96 read-only telemetry candidate — build and device-test handoff
+
+### Branch and build
+
+- Isolated branch: \`diag/v96-shot-prediction-telemetry\`.
+- Base: tested v95.3 source commit \`8708de91d919e70cd67f823d0138f038faf2644c\`.
+- Head/build commit: \`50820747860889d7189ea2ad6e29d33bec4584b1\`.
+- CI run: \`48442742961\`, completed successfully.
+- No edits were made to the v95.3 backup branch or v95.4 candidate.
+
+### Read-only hooks
+
+The diagnostic plugin adds Dobby probes for:
+
+- \`Phy_UpdateBallPrediction(AI_BALL*, float)\`: call original first, then test \`PHY_IsBallPrediction(ball)\` and sample \`PHY_GetPredictedShotMade()\` only for the currently tracked launch ball.
+- \`EVT_ShotMade(AI_BALL*, int)\` and \`EVT_ShotMissed(AI_BALL*, int)\`: record terminal event candidates and ball bounce counts.
+- \`EVT_BallStruckRim(AI_BALL*, float, float4*)\` and \`EVT_BallHitBackboard(AI_BALL*, float, float4*)\`: record contact evidence only; these hooks do not trigger any sound.
+- \`ShotOutcomePhysics_GetShotPhysics(HISTORY_EVENT const*)\`: record the named physics flags relative to the returned pointer when the accessor is called.
+- Existing balanced-dice and release proxies record launch/release context, including actor/ball addresses, shot type/timing, and original/applied chance.
+
+Each newly hooked target uses an exact four-instruction fingerprint from the verified clean library. The two prediction getter helper functions are fingerprint checked before use. A mismatch skips that hook.
+
+### Output file
+
+The diagnostic worker writes:
+
+\`/storage/emulated/0/Android/data/com.t2ksports.nba2k20and/files/POT_MOD_SHOT_DIAG.csv\`
+
+CSV event codes:
+
+1. Launch
+2. User shot release
+3. Prediction sample / transition
+4. Shot made
+5. Shot missed
+6. Rim contact
+7. Backboard contact
+8. ShotOutcomePhysics sample
+
+Rows include a per-launch diagnostic ID and actor/ball pointers. The writer uses a bounded ring and a background worker so disk writes are not performed from game hooks. File creation/access on the actual Android 15 phone still needs confirmation.
+
+### Verified artifact
+
+- GitHub artifact ID: \`16353060725\`
+- Artifact name: \`pot-mod-v96-shot-prediction-read-only-diagnostic-arm64\`
+- Plugin file size: 1,446,264 bytes.
+- Plugin SHA-256: \`32137420c97af5098d9a9e7797b8bdabbc2e4fb31e229a19353e790c9e1ade5a\`
+- ELF64 AArch64; SONAME \`libshotmeter.so\`.
+- Exports: \`Shotmeter_GetApi\`, \`Agent_OnAttach\`, \`Agent_OnUnload\`, \`JNI_OnLoad\`, and \`shotmeter_plugin_set_selection\`.
+- Dobby is statically embedded; no \`libdobby.so\` dependency.
+- Convenience ZIP contains only \`lib/arm64-v8a/libshotmeter.so\`.
+- ZIP SHA-256: \`da0e1806b36333e215ae5136c23154b093983fecb3595f68526e5f5837ee17d3\`.
+
+### Install/test safety
+
+- Treat this as a temporary plugin-only replacement in a copy of the working v95.3 APK.
+- Leave the existing patched \`libnba2k20_clean_opt.so\` unchanged.
+- Keep a backup of the current \`libshotmeter.so\`.
+- This is a diagnostic build, not a production SFX or prediction UI build.
+- Current v95.3 probability mapping is preserved as-is (including 97% Excellent); the diagnostic does not implement the requested 100% Excellent target and does not alter the chance mapping.
+- Do not use CI success as evidence that runtime hooks or CSV logging work; confirm on the device first.
