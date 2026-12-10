@@ -2,7 +2,7 @@ name: POT MOD in-place main ELF injection objects
 
 on:
   push:
-    branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev, pot-mod-v94-4-gles3-gui-fix, pot-mod-v94-5-row-primary-fix, diag/v96-shot-prediction-telemetry]
+    branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev, pot-mod-v94-4-gles3-gui-fix, pot-mod-v94-5-row-primary-fix, diag/v96-shot-prediction-telemetry, diag/v96-download-csv]
   pull_request:
     branches: [pot-mod-plugin-api-v1, pot-mod-v94-dev]
   workflow_dispatch:
