@@ -159,3 +159,70 @@ These percentages are the user-approved target model from the Shot Quality grade
 - At most one sound per shot. Preserve the game's original probability, RNG, forced-outcome flags, difficulty, and physics.
 
 This is a documentation update only. Do not implement hooks or change either library until separately requested and the verification gates in this plan are satisfied.
+
+
+## 10. Hook-engine and two-library architecture (verified against current source wiring)
+
+The user's question was whether Dobby belongs in both delivered libraries. The current build wiring clarifies the answer:
+
+- The selectable plugin source `src/shotmeter_dobby_v91_selectable.cpp` contains the Dobby hook installation code (including calls to `DobbyHook`).
+- The selectable-agent CMake targets link the pinned `dobby_static` target. Dobby is therefore statically embedded in the resulting `libshotmeter.so`; it is not deployed as a separate `libdobby.so`.
+- The injected main-host source includes `src/pot_mod_shotmeter_loader.cpp`, `src/pot_mod_native_menu_host.cpp`, and `src/pot_mod_init_array_thunk.S`. The main-host injector adds these objects into a new loadable segment of the original main game ELF.
+- The loader calls `dlopen("libshotmeter.so", ...)` and resolves `Shotmeter_GetApi`. The plugin then performs its hook initialization in the game process.
+- Thus, Dobby is embedded in the plugin, not independently duplicated in both libraries. The patched `libnba2k20_clean_opt.so` carries the host/bootstrap/menu integration; Dobby code in `libshotmeter.so` installs runtime hooks against selected functions in the loaded game module and relevant graphics/input modules.
+- CMake retains older ShadowHook/probe build targets for historical experiments. Those are separate legacy targets; do not confuse them with the Dobby-linked selectable plugin.
+
+**Architecture rule:** Keep exactly the same two delivered libraries. Reuse the existing Dobby engine and hook initialization. Do not add a third Dobby/ShadowHook shared library and do not install duplicate hooks for targets already covered by the plugin.
+
+## 11. New feature: early prediction plus final outcome feedback
+
+The proposed next development scope is a combined feature:
+
+1. **Early prediction:** show a provisional make/miss status as soon as the game's own predicted outcome has been confirmed valid for the active shot.
+2. **Final feedback:** show MADE or MISSED only after the authoritative terminal outcome is known.
+3. **Miss SFX:** for eligible user-controlled jumpshots, play one classified miss sound only after a confirmed final miss.
+
+Suggested UI states:
+
+- At shot release: `SHOT RELEASED` or neutral `WAITING`.
+- When prediction becomes valid: `LIKELY MAKE` or `LIKELY MISS`.
+- When terminal result is authoritative: `MADE` or `MISSED`.
+
+A delayed prediction remains `WAITING`; do not predict from a fixed timer. A predicted miss can still become a made basket after rim/backboard contact, so no final-miss feedback or sound may occur from prediction alone. Final outcome supersedes provisional feedback. The feedback is scoped to the user-controlled jumpshot path unless the user separately expands scope.
+
+### Delayed miss SFX behavior
+
+- Rim/backboard contact alone never triggers sound.
+- If the ball contacts the rim and eventually goes in, final result is MADE and silent.
+- If the ball banks off the backboard and goes in, final result is MADE and silent.
+- A confirmed eligible rim/backboard miss queues `brick.mp3`.
+- A confirmed eligible airball queues `fahh.mp3`.
+- Use event-driven terminal confirmation, not an arbitrary fixed delay.
+- Queue audio only after final classification and through the existing worker. Consume the shot's sound flag before queueing to prevent duplicate callbacks from replaying it.
+
+## 12. Candidate prediction and final-outcome research targets
+
+The following addresses are user-supplied research leads, not verified hook points in this documentation update:
+
+- `Phy_DetermineShotSimulationOutcome` at `0x135b550`: investigate when the original launch-time make/miss decision is made.
+- `PHY_GetPredictedShotMade` at `0x135f1dc`: investigate when the predicted result is initialized and safe to read.
+- `HUR_CalculateShotChance` at `0x120c478` and `HUR_CalculateShotRoll` at `0x120920c`: understand the native calculation/roll for read-only validation; never replace or reroll them.
+- `PHY_IsShotGoingIn` at `0x1356bf4`: transient in-flight clue only, not a terminal result by itself.
+- `ShotOutcomePhysics_GetShotPhysics` at `0x14ead98`: validate AirBall and related terminal flags and when they become populated.
+- Existing release/timing hooks in `src/shotmeter_dobby_v91_selectable.cpp`: use the existing release context path where possible; revalidate exact runtime targets in the current binary.
+- Rim/backboard collision and terminal make/miss signals: identify and validate; do not assume a rim bounce counter or absence of rim contact alone proves the classification.
+
+Before hook changes, verify the exact target ELF hash and Build ID, function signatures, instruction boundaries, calling conventions, argument registers, module base, global offsets, structure layouts, and event lifecycle. Preserve original function behavior by forwarding exactly once where a proxy is needed.
+
+## 13. Updated implementation sequence for the prediction/SFX upgrade
+
+1. Audit the known-good v95.3 baseline and separate v95.4 candidate; verify the actual build source and current target wiring.
+2. Validate target ELF identity and candidate hook locations.
+3. Add read-only telemetry first. Record release timing, shot type, predicted outcome readiness, terminal outcome, rim/backboard evidence, airball evidence, and deflection/block state with a per-shot identifier.
+4. Confirm whether the predicted result is available shortly after release and whether it can change. Measure latency; do not assume launch-time prediction is immediately readable.
+5. Prototype the provisional feedback UI with a safe WAITING state and stale-context protection.
+6. Validate authoritative final make/miss and physical miss class independently from the prediction.
+7. Integrate SFX using the existing worker; only eligible Slightly Early/Late user-controlled jumpshots can play a sound.
+8. Build and statically inspect the matched two-library ARM64 pair; then perform on-device gameplay testing. Keep CI checks and user gameplay confirmation clearly separate.
+
+**Implementation remains pending.** This document update does not alter source code, hooks, audio assets, or either native library.
