@@ -525,6 +525,21 @@ static void balanced_dice_proxy(void *actor, void *ball, int32_t shot_type,
         g_probability_last_grade_status.store(grade_status, std::memory_order_relaxed);
     }
 
+#if defined(SHOTMETER_BUILD_V95_DIAGNOSTIC)
+    const uint64_t diagnostic_shot_id =
+        g_shot_diag_next_id.fetch_add(1U, std::memory_order_acq_rel) + 1U;
+    g_shot_diag_active_id.store(diagnostic_shot_id, std::memory_order_release);
+    g_shot_diag_active_actor.store(reinterpret_cast<uintptr_t>(actor), std::memory_order_release);
+    g_shot_diag_active_ball.store(reinterpret_cast<uintptr_t>(ball), std::memory_order_release);
+    g_shot_diag_active_timing.store(timing, std::memory_order_release);
+    g_shot_diag_active_shot_type.store(shot_type, std::memory_order_release);
+    shot_diag_record(
+        kShotDiagLaunch, diagnostic_shot_id,
+        reinterpret_cast<uintptr_t>(actor), reinterpret_cast<uintptr_t>(ball), 0U,
+        timing, shot_type, bank_shot ? 1 : 0, 0U, 0U,
+        shot_diag_read_u32(ball, 0x1c8U), shot_diag_read_u32(ball, 0x1b0U),
+        0U, 0U, 0U, 0U, 0U, 0U, 0U, original_chance, applied_chance);
+#endif
     const BalancedDiceFn original = g_original_balanced_dice;
     if (original)
         original(actor, ball, shot_type, applied_chance, bank_shot, trajectory, timing);
@@ -578,6 +593,465 @@ static void *resolve(void *handle, const char *name) {
     LOGI("resolved %s at %p", name, p);
     return p;
 }
+
+#if defined(SHOTMETER_BUILD_V95_DIAGNOSTIC)
+/*
+ * Read-only v96 shot/prediction telemetry. This code does not alter chances,
+ * rolls, physics, shot outcomes, or audio. The worker writes a CSV outside the
+ * game callbacks so hooks only publish fixed-size records to a bounded ring.
+ */
+static constexpr const char *kShotDiagPath =
+    "/storage/emulated/0/Android/data/com.t2ksports.nba2k20and/files/POT_MOD_SHOT_DIAG.csv";
+static constexpr uint32_t kShotDiagCapacity = 512U;
+
+enum ShotDiagEvent : int32_t {
+    kShotDiagLaunch = 1,
+    kShotDiagRelease = 2,
+    kShotDiagPrediction = 3,
+    kShotDiagMade = 4,
+    kShotDiagMissed = 5,
+    kShotDiagRim = 6,
+    kShotDiagBackboard = 7,
+    kShotDiagPhysics = 8
+};
+
+struct ShotDiagRecord {
+    uint64_t time_ns;
+    uint64_t shot_id;
+    uintptr_t actor;
+    uintptr_t ball;
+    uintptr_t extra;
+    int32_t event_type;
+    int32_t timing;
+    int32_t shot_type;
+    int32_t argument;
+    uint32_t valid;
+    uint32_t predicted;
+    uint32_t rim_bounces;
+    uint32_t board_bounces;
+    uint32_t flag_rim;
+    uint32_t flag_big_bounce;
+    uint32_t flag_airball;
+    uint32_t flag_swish;
+    uint32_t flag_right_through;
+    uint32_t flag_backboard_first;
+    uint32_t flag_backboard;
+    float value_a;
+    float value_b;
+};
+
+struct ShotDiagSlot {
+    std::atomic<uint64_t> published{0};
+    ShotDiagRecord record{};
+};
+
+static ShotDiagSlot g_shot_diag_ring[kShotDiagCapacity];
+static std::atomic<uint64_t> g_shot_diag_write{0};
+static std::atomic<uint64_t> g_shot_diag_dropped{0};
+static std::atomic<uint64_t> g_shot_diag_next_id{0};
+static std::atomic<uint64_t> g_shot_diag_active_id{0};
+static std::atomic<uintptr_t> g_shot_diag_active_actor{0};
+static std::atomic<uintptr_t> g_shot_diag_active_ball{0};
+static std::atomic<int32_t> g_shot_diag_active_timing{-1};
+static std::atomic<int32_t> g_shot_diag_active_shot_type{-1};
+static std::atomic<uintptr_t> g_shot_diag_prediction_ball{0};
+static std::atomic<int32_t> g_shot_diag_last_prediction{-2};
+static std::atomic<uint32_t> g_shot_diag_prediction_samples{0};
+
+using ShotDiagUpdatePredictionFn = void (*)(void *, float);
+using ShotDiagIsPredictionFn = int32_t (*)(const void *);
+using ShotDiagGetPredictedMadeFn = int32_t (*)(void);
+using ShotDiagShotEventFn = void (*)(void *, int32_t);
+using ShotDiagBallContactFn = void (*)(void *, float, const void *);
+using ShotDiagGetShotPhysicsFn = const void *(*)(const void *);
+
+static ShotDiagUpdatePredictionFn g_shot_diag_original_update_prediction = nullptr;
+static ShotDiagIsPredictionFn g_shot_diag_is_prediction = nullptr;
+static ShotDiagGetPredictedMadeFn g_shot_diag_get_predicted_made = nullptr;
+static ShotDiagShotEventFn g_shot_diag_original_shot_made = nullptr;
+static ShotDiagShotEventFn g_shot_diag_original_shot_missed = nullptr;
+static ShotDiagBallContactFn g_shot_diag_original_rim = nullptr;
+static ShotDiagBallContactFn g_shot_diag_original_backboard = nullptr;
+static ShotDiagGetShotPhysicsFn g_shot_diag_original_get_physics = nullptr;
+
+static int g_shot_diag_hook_update = -999;
+static int g_shot_diag_hook_made = -999;
+static int g_shot_diag_hook_missed = -999;
+static int g_shot_diag_hook_rim = -999;
+static int g_shot_diag_hook_backboard = -999;
+static int g_shot_diag_hook_physics = -999;
+static pthread_t g_shot_diag_writer_thread{};
+static std::atomic<uint32_t> g_shot_diag_writer_started{0};
+
+static uint32_t shot_diag_read_u32(const void *base, size_t offset) {
+    uint32_t value = 0;
+    if (base) memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof(value));
+    return value;
+}
+
+static void shot_diag_record(
+    int32_t event_type, uint64_t shot_id, uintptr_t actor, uintptr_t ball,
+    uintptr_t extra, int32_t timing, int32_t shot_type, int32_t argument,
+    uint32_t valid, uint32_t predicted, uint32_t rim_bounces,
+    uint32_t board_bounces, uint32_t flag_rim, uint32_t flag_big_bounce,
+    uint32_t flag_airball, uint32_t flag_swish, uint32_t flag_right_through,
+    uint32_t flag_backboard_first, uint32_t flag_backboard,
+    float value_a, float value_b) {
+    const uint64_t ticket = g_shot_diag_write.fetch_add(1, std::memory_order_relaxed);
+    ShotDiagSlot &slot = g_shot_diag_ring[ticket % kShotDiagCapacity];
+    slot.published.store(0, std::memory_order_relaxed);
+    ShotDiagRecord &r = slot.record;
+    r.time_ns = monotonic_ns();
+    r.shot_id = shot_id;
+    r.actor = actor;
+    r.ball = ball;
+    r.extra = extra;
+    r.event_type = event_type;
+    r.timing = timing;
+    r.shot_type = shot_type;
+    r.argument = argument;
+    r.valid = valid;
+    r.predicted = predicted;
+    r.rim_bounces = rim_bounces;
+    r.board_bounces = board_bounces;
+    r.flag_rim = flag_rim;
+    r.flag_big_bounce = flag_big_bounce;
+    r.flag_airball = flag_airball;
+    r.flag_swish = flag_swish;
+    r.flag_right_through = flag_right_through;
+    r.flag_backboard_first = flag_backboard_first;
+    r.flag_backboard = flag_backboard;
+    r.value_a = value_a;
+    r.value_b = value_b;
+    slot.published.store(ticket + 1U, std::memory_order_release);
+}
+
+static void shot_diag_record_contact(int32_t event_type, void *ball,
+                                     float event_value, const void *vector) {
+    const uintptr_t ball_value = reinterpret_cast<uintptr_t>(ball);
+    const uintptr_t active_ball = g_shot_diag_active_ball.load(std::memory_order_acquire);
+    const bool matching = ball_value != 0U && ball_value == active_ball;
+    const uint32_t rim = shot_diag_read_u32(ball, 0x1c8U);
+    const uint32_t board = shot_diag_read_u32(ball, 0x1b0U);
+    shot_diag_record(
+        event_type,
+        matching ? g_shot_diag_active_id.load(std::memory_order_acquire) : 0U,
+        matching ? g_shot_diag_active_actor.load(std::memory_order_acquire) : 0U,
+        ball_value, reinterpret_cast<uintptr_t>(vector),
+        g_shot_diag_active_timing.load(std::memory_order_relaxed),
+        g_shot_diag_active_shot_type.load(std::memory_order_relaxed),
+        0, 0U, 0U, rim, board, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+        event_value, 0.0f);
+}
+
+static void *shot_diag_writer(void *) {
+    int fd = -1;
+    uint64_t read_ticket = 0;
+    char line[640];
+    static constexpr char header[] =
+        "seq,time_ns,shot_id,event,actor,ball,extra,timing,shot_type,arg,"
+        "prediction_valid,predicted_made,rim_bounces,backboard_bounces,"
+        "rim_was_hit,big_bounce,airball,swish,right_through,"
+        "hit_backboard_first,hit_backboard,value_a,value_b\n";
+
+    for (;;) {
+        if (fd < 0) {
+            fd = open(kShotDiagPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+            if (fd >= 0) {
+                (void)write(fd, header, sizeof(header) - 1U);
+                LOGI("v96 diagnostic CSV opened at %s", kShotDiagPath);
+            } else {
+                LOGE("v96 diagnostic CSV open failed: %d", errno);
+            }
+        }
+
+        const uint64_t end_ticket = g_shot_diag_write.load(std::memory_order_acquire);
+        if (end_ticket > read_ticket + kShotDiagCapacity) {
+            const uint64_t lost = end_ticket - read_ticket - kShotDiagCapacity;
+            g_shot_diag_dropped.fetch_add(lost, std::memory_order_relaxed);
+            read_ticket = end_ticket - kShotDiagCapacity;
+        }
+
+        while (fd >= 0 && read_ticket < end_ticket) {
+            ShotDiagSlot &slot = g_shot_diag_ring[read_ticket % kShotDiagCapacity];
+            const uint64_t expected = read_ticket + 1U;
+            if (slot.published.load(std::memory_order_acquire) != expected) break;
+            const ShotDiagRecord record = slot.record;
+            if (slot.published.load(std::memory_order_acquire) != expected) continue;
+
+            const int n = snprintf(
+                line, sizeof(line),
+                "%llu,%llu,%llu,%d,0x%llx,0x%llx,0x%llx,%d,%d,%d,"
+                "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%.6f,%.6f\n",
+                static_cast<unsigned long long>(read_ticket),
+                static_cast<unsigned long long>(record.time_ns),
+                static_cast<unsigned long long>(record.shot_id),
+                record.event_type,
+                static_cast<unsigned long long>(record.actor),
+                static_cast<unsigned long long>(record.ball),
+                static_cast<unsigned long long>(record.extra),
+                record.timing, record.shot_type, record.argument,
+                record.valid, record.predicted, record.rim_bounces,
+                record.board_bounces, record.flag_rim, record.flag_big_bounce,
+                record.flag_airball, record.flag_swish, record.flag_right_through,
+                record.flag_backboard_first, record.flag_backboard,
+                record.value_a, record.value_b);
+            if (n > 0 && static_cast<size_t>(n) < sizeof(line)) {
+                size_t offset = 0;
+                while (offset < static_cast<size_t>(n)) {
+                    const ssize_t written = write(fd, line + offset,
+                                                  static_cast<size_t>(n) - offset);
+                    if (written <= 0) break;
+                    offset += static_cast<size_t>(written);
+                }
+            }
+            ++read_ticket;
+        }
+
+        if (fd >= 0) (void)fsync(fd);
+        struct timespec pause{0, 100000000L};
+        nanosleep(&pause, nullptr);
+    }
+    return nullptr;
+}
+
+static void shot_diag_start_writer(void) {
+    uint32_t expected = 0;
+    if (!g_shot_diag_writer_started.compare_exchange_strong(
+            expected, 1U, std::memory_order_acq_rel)) return;
+    const int rc = pthread_create(&g_shot_diag_writer_thread, nullptr,
+                                  shot_diag_writer, nullptr);
+    if (rc == 0) pthread_detach(g_shot_diag_writer_thread);
+    else {
+        g_shot_diag_writer_started.store(0U, std::memory_order_release);
+        LOGE("v96 diagnostic writer thread creation failed: %d", rc);
+    }
+}
+
+static void shot_diag_prediction_proxy(void *ball, float dt) {
+    const ShotDiagUpdatePredictionFn original =
+        g_shot_diag_original_update_prediction;
+    if (original) original(ball, dt);
+
+    const uintptr_t ball_value = reinterpret_cast<uintptr_t>(ball);
+    if (!ball || ball_value !=
+        g_shot_diag_active_ball.load(std::memory_order_acquire)) return;
+
+    const bool valid = g_shot_diag_is_prediction &&
+                       g_shot_diag_is_prediction(ball) != 0;
+    const int32_t predicted = valid && g_shot_diag_get_predicted_made
+        ? g_shot_diag_get_predicted_made() : -1;
+
+    const uintptr_t previous_ball =
+        g_shot_diag_prediction_ball.exchange(ball_value, std::memory_order_acq_rel);
+    if (previous_ball != ball_value) {
+        g_shot_diag_last_prediction.store(-2, std::memory_order_release);
+        g_shot_diag_prediction_samples.store(0U, std::memory_order_release);
+    }
+    const int32_t prior = g_shot_diag_last_prediction.exchange(
+        valid ? predicted : -1, std::memory_order_acq_rel);
+    const uint32_t sample = g_shot_diag_prediction_samples.fetch_add(
+        1U, std::memory_order_relaxed);
+    if (prior != (valid ? predicted : -1) || sample == 0U ||
+        (valid && (sample % 60U) == 0U)) {
+        const uint64_t id = g_shot_diag_active_id.load(std::memory_order_acquire);
+        shot_diag_record(
+            kShotDiagPrediction, id,
+            g_shot_diag_active_actor.load(std::memory_order_relaxed),
+            ball_value, 0U,
+            g_shot_diag_active_timing.load(std::memory_order_relaxed),
+            g_shot_diag_active_shot_type.load(std::memory_order_relaxed),
+            static_cast<int32_t>(sample), valid ? 1U : 0U,
+            valid ? static_cast<uint32_t>(predicted) : 0U,
+            shot_diag_read_u32(ball, 0x1c8U),
+            shot_diag_read_u32(ball, 0x1b0U),
+            0U, 0U, 0U, 0U, 0U, 0U, 0U, dt,
+            valid ? static_cast<float>(predicted) : -1.0f);
+    }
+}
+
+static void shot_diag_made_proxy(void *ball, int32_t argument) {
+    const uintptr_t ball_value = reinterpret_cast<uintptr_t>(ball);
+    const bool matching = ball_value != 0U && ball_value ==
+        g_shot_diag_active_ball.load(std::memory_order_acquire);
+    const uint32_t rim = shot_diag_read_u32(ball, 0x1c8U);
+    const uint32_t board = shot_diag_read_u32(ball, 0x1b0U);
+    if (g_shot_diag_original_shot_made)
+        g_shot_diag_original_shot_made(ball, argument);
+    shot_diag_record(
+        kShotDiagMade,
+        matching ? g_shot_diag_active_id.load(std::memory_order_acquire) : 0U,
+        matching ? g_shot_diag_active_actor.load(std::memory_order_acquire) : 0U,
+        ball_value, 0U,
+        g_shot_diag_active_timing.load(std::memory_order_relaxed),
+        g_shot_diag_active_shot_type.load(std::memory_order_relaxed),
+        argument, 0U, 0U, rim, board, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+        0.0f, 0.0f);
+}
+
+static void shot_diag_missed_proxy(void *ball, int32_t argument) {
+    const uintptr_t ball_value = reinterpret_cast<uintptr_t>(ball);
+    const bool matching = ball_value != 0U && ball_value ==
+        g_shot_diag_active_ball.load(std::memory_order_acquire);
+    const uint32_t rim = shot_diag_read_u32(ball, 0x1c8U);
+    const uint32_t board = shot_diag_read_u32(ball, 0x1b0U);
+    if (g_shot_diag_original_shot_missed)
+        g_shot_diag_original_shot_missed(ball, argument);
+    shot_diag_record(
+        kShotDiagMissed,
+        matching ? g_shot_diag_active_id.load(std::memory_order_acquire) : 0U,
+        matching ? g_shot_diag_active_actor.load(std::memory_order_acquire) : 0U,
+        ball_value, 0U,
+        g_shot_diag_active_timing.load(std::memory_order_relaxed),
+        g_shot_diag_active_shot_type.load(std::memory_order_relaxed),
+        argument, 0U, 0U, rim, board, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+        0.0f, 0.0f);
+}
+
+static void shot_diag_rim_proxy(void *ball, float value, const void *vector) {
+    shot_diag_record_contact(kShotDiagRim, ball, value, vector);
+    if (g_shot_diag_original_rim) g_shot_diag_original_rim(ball, value, vector);
+}
+
+static void shot_diag_backboard_proxy(void *ball, float value, const void *vector) {
+    shot_diag_record_contact(kShotDiagBackboard, ball, value, vector);
+    if (g_shot_diag_original_backboard)
+        g_shot_diag_original_backboard(ball, value, vector);
+}
+
+static const void *shot_diag_physics_proxy(const void *history_event) {
+    const ShotDiagGetShotPhysicsFn original = g_shot_diag_original_get_physics;
+    const void *result = original ? original(history_event) : nullptr;
+    if (result) {
+        const uint32_t rim = shot_diag_read_u32(result, 0x04U);
+        const uint32_t big = shot_diag_read_u32(result, 0x10U);
+        const uint32_t airball = shot_diag_read_u32(result, 0x14U);
+        const uint32_t swish = shot_diag_read_u32(result, 0x18U);
+        const uint32_t right = shot_diag_read_u32(result, 0x1cU);
+        const uint32_t board_first = shot_diag_read_u32(result, 0x20U);
+        const uint32_t board = shot_diag_read_u32(result, 0x24U);
+        shot_diag_record(
+            kShotDiagPhysics,
+            g_shot_diag_active_id.load(std::memory_order_acquire),
+            g_shot_diag_active_actor.load(std::memory_order_relaxed),
+            g_shot_diag_active_ball.load(std::memory_order_relaxed),
+            reinterpret_cast<uintptr_t>(history_event),
+            g_shot_diag_active_timing.load(std::memory_order_relaxed),
+            g_shot_diag_active_shot_type.load(std::memory_order_relaxed),
+            0, 1U, 0U, 0U, 0U, rim, big, airball, swish, right,
+            board_first, board, 0.0f, 0.0f);
+    }
+    return result;
+}
+
+static bool shot_diag_fingerprint(void *address, const uint32_t expected[4]) {
+    return address && memcmp(address, expected, sizeof(uint32_t) * 4U) == 0;
+}
+
+static bool shot_diag_install_hook(const char *symbol, const uint32_t expected[4],
+                                   void *proxy, void **original, int *status) {
+    void *address = resolve(g_game, symbol);
+    if (!address) {
+        if (status) *status = -1;
+        return false;
+    }
+    if (!shot_diag_fingerprint(address, expected)) {
+        if (status) *status = -2;
+        LOGE("v96 diagnostic fingerprint mismatch: %s", symbol);
+        return false;
+    }
+    void *trampoline = nullptr;
+    const int result = DobbyHook(address, proxy, &trampoline);
+    if (status) *status = result;
+    if (result != 0 || !trampoline) {
+        LOGE("v96 diagnostic DobbyHook failed: %s code=%d original=%p",
+             symbol, result, trampoline);
+        return false;
+    }
+    *original = trampoline;
+    LOGI("v96 diagnostic hook installed: %s at %p", symbol, address);
+    return true;
+}
+
+static void shot_diag_install_hooks(void) {
+    static constexpr uint32_t update_fp[4] = {
+        0x6DBB23E9U, 0xA9015FF8U, 0xA90257F6U, 0xA9034FF4U
+    };
+    static constexpr uint32_t made_fp[4] = {
+        0x6DB923E9U, 0xA9016FFCU, 0xA90267FAU, 0xA9035FF8U
+    };
+    static constexpr uint32_t missed_fp[4] = {
+        0x6DB833EDU, 0x6D012BEBU, 0x6D0223E9U, 0xA90367FAU
+    };
+    static constexpr uint32_t rim_fp[4] = {
+        0x6DBC23E9U, 0xA90157F6U, 0xA9024FF4U, 0xA9037BFDU
+    };
+    static constexpr uint32_t board_fp[4] = {
+        0x6DBD23E9U, 0xA9014FF4U, 0xA9027BFDU, 0x910083FDU
+    };
+    static constexpr uint32_t physics_fp[4] = {
+        0xA9BA6FFCU, 0xA90167FAU, 0xA9025FF8U, 0xA90357F6U
+    };
+    static constexpr uint32_t is_prediction_fp[4] = {
+        0xB0012608U, 0x91018108U, 0xF9400509U, 0xB9400108U
+    };
+    static constexpr uint32_t get_predicted_fp[4] = {
+        0xD00125A8U, 0x91018108U, 0xB942F500U, 0xD65F03C0U
+    };
+
+    void *is_prediction = resolve(g_game, "_Z20PHY_IsBallPredictionPK7AI_BALL");
+    void *get_predicted = resolve(g_game, "_Z24PHY_GetPredictedShotMadev");
+    if (shot_diag_fingerprint(is_prediction, is_prediction_fp) &&
+        shot_diag_fingerprint(get_predicted, get_predicted_fp)) {
+        g_shot_diag_is_prediction =
+            reinterpret_cast<ShotDiagIsPredictionFn>(is_prediction);
+        g_shot_diag_get_predicted_made =
+            reinterpret_cast<ShotDiagGetPredictedMadeFn>(get_predicted);
+    } else {
+        LOGE("v96 diagnostic prediction getter fingerprint mismatch");
+    }
+
+    (void)shot_diag_install_hook(
+        "_Z24Phy_UpdateBallPredictionP7AI_BALLf", update_fp,
+        reinterpret_cast<void *>(&shot_diag_prediction_proxy),
+        reinterpret_cast<void **>(&g_shot_diag_original_update_prediction),
+        &g_shot_diag_hook_update);
+    (void)shot_diag_install_hook(
+        "_Z12EVT_ShotMadeP7AI_BALLi", made_fp,
+        reinterpret_cast<void *>(&shot_diag_made_proxy),
+        reinterpret_cast<void **>(&g_shot_diag_original_shot_made),
+        &g_shot_diag_hook_made);
+    (void)shot_diag_install_hook(
+        "_Z14EVT_ShotMissedP7AI_BALLi", missed_fp,
+        reinterpret_cast<void *>(&shot_diag_missed_proxy),
+        reinterpret_cast<void **>(&g_shot_diag_original_shot_missed),
+        &g_shot_diag_hook_missed);
+    (void)shot_diag_install_hook(
+        "_Z17EVT_BallStruckRimP7AI_BALLfPDv4_f", rim_fp,
+        reinterpret_cast<void *>(&shot_diag_rim_proxy),
+        reinterpret_cast<void **>(&g_shot_diag_original_rim),
+        &g_shot_diag_hook_rim);
+    (void)shot_diag_install_hook(
+        "_Z20EVT_BallHitBackboardP7AI_BALLfPDv4_f", board_fp,
+        reinterpret_cast<void *>(&shot_diag_backboard_proxy),
+        reinterpret_cast<void **>(&g_shot_diag_original_backboard),
+        &g_shot_diag_hook_backboard);
+    (void)shot_diag_install_hook(
+        "_Z33ShotOutcomePhysics_GetShotPhysicsPK13HISTORY_EVENT",
+        physics_fp, reinterpret_cast<void *>(&shot_diag_physics_proxy),
+        reinterpret_cast<void **>(&g_shot_diag_original_get_physics),
+        &g_shot_diag_hook_physics);
+
+    LOGI("v96 diagnostic hook codes update=%d made=%d missed=%d rim=%d board=%d physics=%d prediction_helpers=%s",
+         g_shot_diag_hook_update, g_shot_diag_hook_made,
+         g_shot_diag_hook_missed, g_shot_diag_hook_rim,
+         g_shot_diag_hook_backboard, g_shot_diag_hook_physics,
+         g_shot_diag_is_prediction && g_shot_diag_get_predicted_made ? "OK" : "INVALID");
+    shot_diag_start_writer();
+}
+#endif
+
+
 static bool derive_saved_view(void) {
     if (!g_saved_getter_address) return false;
     Dl_info info{};
@@ -2390,6 +2864,16 @@ static float clamp_progress(float raw, float reference) {
 
 __attribute__((noinline))
 static void release_event_proxy(void *actor, int32_t timing, float arg0, float arg1) {
+#if defined(SHOTMETER_BUILD_V95_DIAGNOSTIC)
+    shot_diag_record(
+        kShotDiagRelease,
+        g_shot_diag_active_id.load(std::memory_order_acquire),
+        reinterpret_cast<uintptr_t>(actor),
+        g_shot_diag_active_ball.load(std::memory_order_relaxed), 0U,
+        timing, g_shot_diag_active_shot_type.load(std::memory_order_relaxed),
+        0, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+        arg0, arg1);
+#endif
     /* Snapshot the live component BEFORE forwarding. The stock event dispatcher can
        synchronously transition state 2 into released/feedback states. */
     const uintptr_t tracked_before = g_component
@@ -3746,6 +4230,9 @@ static jint initialize_agent(void) {
         g_swap_code = -1001;
     }
 
+#if defined(SHOTMETER_BUILD_V95_DIAGNOSTIC)
+    if (g_game) shot_diag_install_hooks();
+#endif
     store_float(g_perfect_raw_reference_bits, kPerfectRawInitial);
     for (int timing = 1; timing <= 5; ++timing) {
         g_probability_timing_last_grade[timing].store(-1, std::memory_order_relaxed);
