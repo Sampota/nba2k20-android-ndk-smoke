@@ -757,3 +757,80 @@ All addresses and structure offsets remain research leads, not independently ver
 - Dobby remains statically embedded in `libshotmeter.so`; do not add a separate Dobby shared object.
 - Do not modify shot probability, RNG, forced-outcome flags, difficulty, or physics.
 - No implementation or build is authorized by this planning/documentation entry alone; proceed only through the validation phases and keep the known-good baseline intact.
+
+
+## 25. Phase 1 source audit — existing Dobby hooks and feature gaps (2026-12-10)
+
+**Status:** Phase 1 source inspection is complete. This was a read-only audit. No source files, hook code, audio assets, libraries, APKs, or known-good backups were modified.
+
+### Audited source revisions
+
+- Protected v95.3 source baseline: \`8708de91d919e70cd67f823d0138f038faf2644c\`.
+- v95.4 candidate source: \`a2018fb511d9c30100c2518a6dd21ce5467a184c\`.
+- The v95.4 commit changes only \`src/SHOTMETER_GUI.cpp\` (the GUI text-size scale). It does not change \`src/shotmeter_dobby_v91_selectable.cpp\`, its hook installation, or the probability proxy. Therefore the findings below apply to both source revisions.
+- Main files inspected: \`src/shotmeter_dobby_v91_selectable.cpp\`, \`src/pot_mod_shotmeter_loader.cpp\`, \`src/pot_mod_native_menu_host.cpp\`, \`src/pot_mod_init_array_thunk.S\`, \`CMakeLists.txt\`, and \`tools/inject_pot_mod_into_main_elf.py\`.
+
+### Confirmed current Dobby wiring
+
+- The selectable plugin source includes \`dobby.h\` and calls \`DobbyHook\` to install callbacks.
+- The selectable plugin CMake target links the pinned \`dobby_static\` target. The Dobby engine is statically embedded in \`libshotmeter.so\`; no standalone \`libdobby.so\` is required.
+- The main ELF host source \`src/pot_mod_shotmeter_loader.cpp\` calls \`dlopen("libshotmeter.so", RTLD_NOW | RTLD_LOCAL)\`, resolves \`Shotmeter_GetApi\`, and initializes the plugin API.
+- \`src/pot_mod_native_menu_host.cpp\` implements the main-library POT MOD menu host. \`src/pot_mod_init_array_thunk.S\` calls the original final initializer and then \`PotMod_MainLibraryStartup\`.
+- \`tools/inject_pot_mod_into_main_elf.py\` links the host objects and injects a new RX load segment into the full-size main game ELF. The resulting main library is an in-place patched game ELF, not a separately compiled proxy/wrapper.
+- Architecture conclusion: the main library supplies host/bootstrap/menu integration; Dobby's runtime hook engine resides in the plugin. Exactly two delivered native libraries remain the target.
+
+### Existing game/runtime hook inventory
+
+The current selectable plugin source resolves and hooks these principal paths:
+
+| Hook target | Existing purpose |
+|---|---|
+| \`ShotIndicatorComponent::DoDraw\` | Read the tracked shotmeter component and render/anchor the meter |
+| \`eglSwapBuffers\` | Render the overlay/GUI in the existing graphics path |
+| \`VCTOUCH_DEVICE::PushEvent\` | Observe/route touch input for the GUI |
+| \`EVT_UserShotReleased\` | Capture local release timing and show the existing timing feedback |
+| \`PHY_LaunchShotBalancedDiceRoll\` | Intercept the chance argument passed to the game's balanced-dice shot calculation |
+| Target framerate getter at main base + \`0x01510A74\` | Optional 60/90 FPS selection; guarded by a three-instruction fingerprint |
+| Options row/cell input methods | Open and operate the embedded customization GUI; each selected method checks a prologue fingerprint before hooking |
+
+The source first opens the already-loaded \`libnba_clean_opt.so\` with \`RTLD_NOLOAD\`, resolves symbols, and then installs Dobby hooks. A local Dobby self-test also verifies an original-function trampoline before game hooks are registered.
+
+### Important discovery: the inherited probability hook changes the chance input
+
+The current v95.3 source is **not purely observational** with respect to shooting probability:
+
+- \`balanced_dice_proxy\` receives the game's \`original_chance\`, computes an \`applied_chance\`, and forwards the original function with \`applied_chance\`.
+- The chance remapping path is active when the plugin is enabled and the Dobby probability hook has initialized successfully.
+- The source currently maps Excellent to \`0.970f\` (97%), Very Early and Very Late to 0%, and Slightly Early/Late to the grade table. The table includes the discussed 17.5%, 35%, 51%, and 67% values.
+- This does **not** create a second RNG roll: the original game function still receives and executes the call. However, the chance argument supplied to that original calculation is changed by the mod. In other words, it retains the game's roll mechanism but does not preserve the game's original chance input.
+- The proxy receives a \`shot_type\` argument but the inspected callback does not visibly filter on that argument or explicitly check user-controlled shooter status. The release-event proxy separately filters to the currently tracked actor and a live meter state. Whether the balanced-dice target itself is reached only for the intended local jumpshots must be verified in runtime testing; do not assume it.
+
+**Design conflict to resolve before any v96 probability-path edit:** the new project discussion says to use the game's original RNG without a second roll, and earlier planning language also says not to alter shot probability. The inherited source already alters the chance passed to that RNG. The user-approved target table also specifies Excellent = 100%, while the current source is 97%.
+
+The next implementation must explicitly choose between:
+1. **Native-chance pass-through:** forward \`original_chance\` unchanged and treat Shot Quality percentages as display/analysis data unless the original game itself produces those probabilities; or
+2. **Intentional grade-based chance mapping:** retain the existing native RNG roll but deliberately supply the approved grade-based chance values (including Excellent = 100%) to it.
+
+Do not silently choose either interpretation or change the protected v95.3/v95.4 builds. This is a required product decision before altering the probability proxy.
+
+### Existing release feedback and audio path
+
+- \`release_event_proxy\` forwards the original release event, then verifies that the actor matches the tracked shotmeter actor, the meter component was in the expected live state, and the timing enum is valid. It creates the existing timing-result banner; it does not read the final made/missed basket outcome.
+- Excellent release currently requests the existing Green Giant/perfect sound. This is separate from the proposed miss SFX.
+- The existing audio system uses OpenSL ES, an embedded Green Giant IMA asset decoded to an in-memory mono 16-bit PCM buffer, and a worker thread that polls queued request counters at roughly 10 ms intervals.
+- The current worker only schedules that existing Green Giant buffer and its preview path. The two requested MP3 miss assets are not yet wired into it. Reusing the worker means adding distinct sound identities/buffers and a safe request queue, plus preparing/decoding the assets to a supported PCM representation. Do not assume the current worker can play arbitrary MP3 files directly.
+- The current source does not contain hooks for \`PHY_GetPredictedShotMade\`, \`Phy_DetermineShotSimulationOutcome\`, terminal shot-made/missed status, rim/backboard collision classification, or the \`ShotOutcomePhysics\` AirBall flag. Those remain research candidates, not existing capabilities.
+
+### Phase 1 conclusion and Phase 2 prerequisites
+
+**Source-level items confirmed:** two-library loader structure, Dobby embedded in the plugin, existing release/timing hook, existing chance-remapping hook, existing worker/audio format, and missing prediction/final-outcome hooks.
+
+**Not yet verified:** target ELF identity/Build ID against the actual installed clean library, candidate address signatures and calling conventions, when predicted-outcome storage becomes valid, final terminal-result timing, reliability of rim/backboard/airball flags, and whether the balanced-dice function is exclusive to the user's jumpshots.
+
+Phase 2 must use the exact clean target ELF (expected reference hash recorded in Section 3) and validate all candidate symbols, function prototypes, instruction boundaries, global offsets, structure fields, and event ordering. If the exact binary is not available, report the binary-validation step as blocked rather than treating user-supplied offsets as confirmed.
+
+### Protected state
+
+- v95.3 source backup and known-good pair remain untouched.
+- v95.4 remains a separate GUI-text candidate; its only source change is the GUI text-size adjustment and it remains pending the user's device validation.
+- No new v96.0 source change or build was created by this audit.
