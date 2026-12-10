@@ -579,3 +579,41 @@ The filenames have not yet been moved/renamed in the repository. The binary data
 ### Validation boundary
 - CI build and static ELF/ABI checks passed.
 - The v95.4 plugin has not yet been installed or tested in gameplay. Do not mark it device-validated until the user confirms the GUI appearance and functionality.
+
+
+## 23. Shot-quality probability and native RNG decision (2026-12-10)
+
+### User-approved probability model
+The user wants the existing grade-based Shot Quality model to be treated as a make-probability model for the shot-and-miss design, subject to verification against the actual game's chance calculation:
+
+| Release grade | Intended make probability |
+|---|---:|
+| Excellent / Perfect | 100% |
+| Slightly Early A+ | 67% |
+| Slightly Early A | 51% |
+| Slightly Early A− | 35% |
+| Slightly Early B | 17.5% |
+| Slightly Early C+ | 5% |
+| Slightly Late | Same grade-based values as the corresponding Slightly Early grade |
+| Very Early | 0% |
+| Very Late | 0% |
+
+The user explicitly requires Excellent to remain 100% and Very Early / Very Late to remain 0%. Do not rebalance or alter these target values without asking.
+
+### Native RNG behavior — roulette analogy
+The user's preferred mental model is a roulette-style probability roll. For example, a 67% A+ shot can be pictured as 67 outcomes out of 100 producing a make and 33 producing a miss. A conceptual integer roll from 0–99 illustrates the split (0–66 make; 67–99 miss), but this is only an explanation—not a request to add a new RNG implementation.
+
+**Implementation decision:** observe and record the game's own chance/roll and final make/miss decision. Do not generate a second random number, reroll the shot, override the result, or modify the game's chance, roll, forced-outcome flags, difficulty, or physics. The game's existing decision is authoritative.
+
+### Important verification boundary
+The percentages above are the user's approved target model based on the Shot Quality grades discussed in the project. It is **not yet proven** that the displayed Shot Quality percentage is identical to the internal value passed to `HUR_CalculateShotChance`, or that the grade labels map one-to-one to the actual make probability. Verify the relationship against the exact target ELF and runtime telemetry before claiming that a displayed 67% guarantees a 67% game make chance. Do not silently substitute a separate probability roll if the displayed value is only a quality rating.
+
+### Sound eligibility and classification
+- Only Slightly Early and Slightly Late jumpshots are eligible for the miss-SFX feature.
+- Excellent / Perfect is intended to be 100% make and must remain silent.
+- Very Early / Very Late are intended to be 0% make but remain outside the miss-SFX timing eligibility rule; do not play either miss sound for those timing grades.
+- For an eligible Slightly Early/Late shot, a native make result is always silent.
+- For an eligible native miss, wait for confirmed physical classification: airball = `fahh.mp3`; rim/backboard-contact miss = `brick.mp3`; ambiguous/unknown/blocked/deflected outcomes = silent.
+- No extra RNG, no probability modification, and at most one sound for a shot.
+
+These rules refine the earlier shot/miss plan; they do not authorize implementation yet. The existing v95.3 working baseline and v95.4 GUI-only candidate remain untouched.
