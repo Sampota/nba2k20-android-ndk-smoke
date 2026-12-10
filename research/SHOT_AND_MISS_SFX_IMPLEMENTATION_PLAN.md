@@ -226,3 +226,45 @@ Before hook changes, verify the exact target ELF hash and Build ID, function sig
 8. Build and statically inspect the matched two-library ARM64 pair; then perform on-device gameplay testing. Keep CI checks and user gameplay confirmation clearly separate.
 
 **Implementation remains pending.** This document update does not alter source code, hooks, audio assets, or either native library.
+
+
+## 14. Phase 1 source audit findings (2026-12-10)
+
+**Audit status:** Source inspection complete; read-only. No implementation changes were made.
+
+### Revisions reviewed
+
+- v95.3 source baseline: \`8708de91d919e70cd67f823d0138f038faf2644c\`.
+- v95.4 candidate: \`a2018fb511d9c30100c2518a6dd21ce5467a184c\`; its only changed file is \`src/SHOTMETER_GUI.cpp\`, so the Dobby hook and chance-mapping code is unchanged from v95.3.
+
+### Confirmed existing hook architecture
+
+- The selectable plugin CMake target links \`dobby_static\`; Dobby is statically embedded in \`libshotmeter.so\`.
+- The patched main game ELF includes injected host/bootstrap/menu objects. The host loader \`dlopen\`s \`libshotmeter.so\` and resolves \`Shotmeter_GetApi\`.
+- Main ELF = host/bootstrap/menu integration. Plugin = Dobby hook engine, hook callbacks, shotmeter GUI/rendering, and audio worker. Do not ship a separate Dobby library or create a third custom library.
+- Existing Dobby hooks include \`ShotIndicatorComponent::DoDraw\`, \`eglSwapBuffers\`, \`VCTOUCH_DEVICE::PushEvent\`, \`EVT_UserShotReleased\`, \`PHY_LaunchShotBalancedDiceRoll\`, selected menu input handlers, and the optional target framerate getter.
+
+### Probability hook finding — must resolve before v96 changes
+
+The current \`balanced_dice_proxy\` does more than observe the shot calculation. When the plugin is enabled and the hook is active, it changes the chance argument passed to the original game function:
+
+- Excellent currently maps to 97% (\`0.970f\`), not the newly requested 100%.
+- Very Early and Very Late map to 0%.
+- Slightly Early/Late map through the grade table, including 17.5%, 35%, 51%, and 67%.
+- The original game function is still called and performs its own processing, so this is not a second RNG roll. But the chance supplied to that original function is changed.
+
+This conflicts with a strict pass-through interpretation of “preserve the game's original chance.” Before any v96 edit, choose whether the approved percentages are intended to be deliberately supplied to the native RNG (with Excellent updated to 100%), or are informational/display-only while the original chance remains unchanged. Do not change v95.3 or v95.4.
+
+The inspected proxy receives a \`shot_type\` parameter but does not visibly filter it, and it does not explicitly check user-controlled shooter status. Runtime validation must confirm the function's actual call scope before this hook is reused for shot-specific feedback.
+
+### Existing feedback/audio limitations
+
+- The release-event hook filters to the tracked actor and expected live meter state, then creates timing feedback. It does not read final made/missed outcome.
+- The current code does not hook the predicted-make query, terminal outcome, rim/backboard contact, or AirBall flag.
+- The existing OpenSL worker plays an embedded Green Giant IMA-decoded mono PCM sound and a preview. It is not yet a general MP3 miss-sound player. Adding MP3 assets requires preparing PCM assets and extending the worker with typed, per-shot requests while retaining the no-game-audio-calls-from-hooks rule.
+
+### Phase 1 exit status
+
+Source architecture and existing hooks have been mapped. Phase 2 binary validation remains pending the exact clean target ELF. Required checks: file hash and Build ID, symbol and instruction validation, calling convention/prototype confirmation, global/structure offset verification, predicted-outcome initialization timing, final-result lifecycle, and collision/airball classification. User-supplied offsets remain leads until those checks are complete.
+
+No source, assets, hooks, native libraries, or APKs were changed in this audit.
