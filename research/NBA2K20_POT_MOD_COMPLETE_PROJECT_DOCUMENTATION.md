@@ -765,18 +765,18 @@ All addresses and structure offsets remain research leads, not independently ver
 
 ### Audited source revisions
 
-- Protected v95.3 source baseline: \`8708de91d919e70cd67f823d0138f038faf2644c\`.
-- v95.4 candidate source: \`a2018fb511d9c30100c2518a6dd21ce5467a184c\`.
-- The v95.4 commit changes only \`src/SHOTMETER_GUI.cpp\` (the GUI text-size scale). It does not change \`src/shotmeter_dobby_v91_selectable.cpp\`, its hook installation, or the probability proxy. Therefore the findings below apply to both source revisions.
-- Main files inspected: \`src/shotmeter_dobby_v91_selectable.cpp\`, \`src/pot_mod_shotmeter_loader.cpp\`, \`src/pot_mod_native_menu_host.cpp\`, \`src/pot_mod_init_array_thunk.S\`, \`CMakeLists.txt\`, and \`tools/inject_pot_mod_into_main_elf.py\`.
+- Protected v95.3 source baseline: `8708de91d919e70cd67f823d0138f038faf2644c`.
+- v95.4 candidate source: `a2018fb511d9c30100c2518a6dd21ce5467a184c`.
+- The v95.4 commit changes only `src/SHOTMETER_GUI.cpp` (the GUI text-size scale). It does not change `src/shotmeter_dobby_v91_selectable.cpp`, its hook installation, or the probability proxy. Therefore the findings below apply to both source revisions.
+- Main files inspected: `src/shotmeter_dobby_v91_selectable.cpp`, `src/pot_mod_shotmeter_loader.cpp`, `src/pot_mod_native_menu_host.cpp`, `src/pot_mod_init_array_thunk.S`, `CMakeLists.txt`, and `tools/inject_pot_mod_into_main_elf.py`.
 
 ### Confirmed current Dobby wiring
 
-- The selectable plugin source includes \`dobby.h\` and calls \`DobbyHook\` to install callbacks.
-- The selectable plugin CMake target links the pinned \`dobby_static\` target. The Dobby engine is statically embedded in \`libshotmeter.so\`; no standalone \`libdobby.so\` is required.
-- The main ELF host source \`src/pot_mod_shotmeter_loader.cpp\` calls \`dlopen("libshotmeter.so", RTLD_NOW | RTLD_LOCAL)\`, resolves \`Shotmeter_GetApi\`, and initializes the plugin API.
-- \`src/pot_mod_native_menu_host.cpp\` implements the main-library POT MOD menu host. \`src/pot_mod_init_array_thunk.S\` calls the original final initializer and then \`PotMod_MainLibraryStartup\`.
-- \`tools/inject_pot_mod_into_main_elf.py\` links the host objects and injects a new RX load segment into the full-size main game ELF. The resulting main library is an in-place patched game ELF, not a separately compiled proxy/wrapper.
+- The selectable plugin source includes `dobby.h` and calls `DobbyHook` to install callbacks.
+- The selectable plugin CMake target links the pinned `dobby_static` target. The Dobby engine is statically embedded in `libshotmeter.so`; no standalone `libdobby.so` is required.
+- The main ELF host source `src/pot_mod_shotmeter_loader.cpp` calls `dlopen("libshotmeter.so", RTLD_NOW | RTLD_LOCAL)`, resolves `Shotmeter_GetApi`, and initializes the plugin API.
+- `src/pot_mod_native_menu_host.cpp` implements the main-library POT MOD menu host. `src/pot_mod_init_array_thunk.S` calls the original final initializer and then `PotMod_MainLibraryStartup`.
+- `tools/inject_pot_mod_into_main_elf.py` links the host objects and injects a new RX load segment into the full-size main game ELF. The resulting main library is an in-place patched game ELF, not a separately compiled proxy/wrapper.
 - Architecture conclusion: the main library supplies host/bootstrap/menu integration; Dobby's runtime hook engine resides in the plugin. Exactly two delivered native libraries remain the target.
 
 ### Existing game/runtime hook inventory
@@ -785,41 +785,41 @@ The current selectable plugin source resolves and hooks these principal paths:
 
 | Hook target | Existing purpose |
 |---|---|
-| \`ShotIndicatorComponent::DoDraw\` | Read the tracked shotmeter component and render/anchor the meter |
-| \`eglSwapBuffers\` | Render the overlay/GUI in the existing graphics path |
-| \`VCTOUCH_DEVICE::PushEvent\` | Observe/route touch input for the GUI |
-| \`EVT_UserShotReleased\` | Capture local release timing and show the existing timing feedback |
-| \`PHY_LaunchShotBalancedDiceRoll\` | Intercept the chance argument passed to the game's balanced-dice shot calculation |
-| Target framerate getter at main base + \`0x01510A74\` | Optional 60/90 FPS selection; guarded by a three-instruction fingerprint |
+| `ShotIndicatorComponent::DoDraw` | Read the tracked shotmeter component and render/anchor the meter |
+| `eglSwapBuffers` | Render the overlay/GUI in the existing graphics path |
+| `VCTOUCH_DEVICE::PushEvent` | Observe/route touch input for the GUI |
+| `EVT_UserShotReleased` | Capture local release timing and show the existing timing feedback |
+| `PHY_LaunchShotBalancedDiceRoll` | Intercept the chance argument passed to the game's balanced-dice shot calculation |
+| Target framerate getter at main base + `0x01510A74` | Optional 60/90 FPS selection; guarded by a three-instruction fingerprint |
 | Options row/cell input methods | Open and operate the embedded customization GUI; each selected method checks a prologue fingerprint before hooking |
 
-The source first opens the already-loaded \`libnba_clean_opt.so\` with \`RTLD_NOLOAD\`, resolves symbols, and then installs Dobby hooks. A local Dobby self-test also verifies an original-function trampoline before game hooks are registered.
+The source first opens the already-loaded `libnba_clean_opt.so` with `RTLD_NOLOAD`, resolves symbols, and then installs Dobby hooks. A local Dobby self-test also verifies an original-function trampoline before game hooks are registered.
 
 ### Important discovery: the inherited probability hook changes the chance input
 
 The current v95.3 source is **not purely observational** with respect to shooting probability:
 
-- \`balanced_dice_proxy\` receives the game's \`original_chance\`, computes an \`applied_chance\`, and forwards the original function with \`applied_chance\`.
+- `balanced_dice_proxy` receives the game's `original_chance`, computes an `applied_chance`, and forwards the original function with `applied_chance`.
 - The chance remapping path is active when the plugin is enabled and the Dobby probability hook has initialized successfully.
-- The source currently maps Excellent to \`0.970f\` (97%), Very Early and Very Late to 0%, and Slightly Early/Late to the grade table. The table includes the discussed 17.5%, 35%, 51%, and 67% values.
+- The source currently maps Excellent to `0.970f` (97%), Very Early and Very Late to 0%, and Slightly Early/Late to the grade table. The table includes the discussed 17.5%, 35%, 51%, and 67% values.
 - This does **not** create a second RNG roll: the original game function still receives and executes the call. However, the chance argument supplied to that original calculation is changed by the mod. In other words, it retains the game's roll mechanism but does not preserve the game's original chance input.
-- The proxy receives a \`shot_type\` argument but the inspected callback does not visibly filter on that argument or explicitly check user-controlled shooter status. The release-event proxy separately filters to the currently tracked actor and a live meter state. Whether the balanced-dice target itself is reached only for the intended local jumpshots must be verified in runtime testing; do not assume it.
+- The proxy receives a `shot_type` argument but the inspected callback does not visibly filter on that argument or explicitly check user-controlled shooter status. The release-event proxy separately filters to the currently tracked actor and a live meter state. Whether the balanced-dice target itself is reached only for the intended local jumpshots must be verified in runtime testing; do not assume it.
 
 **Design conflict to resolve before any v96 probability-path edit:** the new project discussion says to use the game's original RNG without a second roll, and earlier planning language also says not to alter shot probability. The inherited source already alters the chance passed to that RNG. The user-approved target table also specifies Excellent = 100%, while the current source is 97%.
 
 The next implementation must explicitly choose between:
-1. **Native-chance pass-through:** forward \`original_chance\` unchanged and treat Shot Quality percentages as display/analysis data unless the original game itself produces those probabilities; or
+1. **Native-chance pass-through:** forward `original_chance` unchanged and treat Shot Quality percentages as display/analysis data unless the original game itself produces those probabilities; or
 2. **Intentional grade-based chance mapping:** retain the existing native RNG roll but deliberately supply the approved grade-based chance values (including Excellent = 100%) to it.
 
 Do not silently choose either interpretation or change the protected v95.3/v95.4 builds. This is a required product decision before altering the probability proxy.
 
 ### Existing release feedback and audio path
 
-- \`release_event_proxy\` forwards the original release event, then verifies that the actor matches the tracked shotmeter actor, the meter component was in the expected live state, and the timing enum is valid. It creates the existing timing-result banner; it does not read the final made/missed basket outcome.
+- `release_event_proxy` forwards the original release event, then verifies that the actor matches the tracked shotmeter actor, the meter component was in the expected live state, and the timing enum is valid. It creates the existing timing-result banner; it does not read the final made/missed basket outcome.
 - Excellent release currently requests the existing Green Giant/perfect sound. This is separate from the proposed miss SFX.
 - The existing audio system uses OpenSL ES, an embedded Green Giant IMA asset decoded to an in-memory mono 16-bit PCM buffer, and a worker thread that polls queued request counters at roughly 10 ms intervals.
 - The current worker only schedules that existing Green Giant buffer and its preview path. The two requested MP3 miss assets are not yet wired into it. Reusing the worker means adding distinct sound identities/buffers and a safe request queue, plus preparing/decoding the assets to a supported PCM representation. Do not assume the current worker can play arbitrary MP3 files directly.
-- The current source does not contain hooks for \`PHY_GetPredictedShotMade\`, \`Phy_DetermineShotSimulationOutcome\`, terminal shot-made/missed status, rim/backboard collision classification, or the \`ShotOutcomePhysics\` AirBall flag. Those remain research candidates, not existing capabilities.
+- The current source does not contain hooks for `PHY_GetPredictedShotMade`, `Phy_DetermineShotSimulationOutcome`, terminal shot-made/missed status, rim/backboard collision classification, or the `ShotOutcomePhysics` AirBall flag. Those remain research candidates, not existing capabilities.
 
 ### Phase 1 conclusion and Phase 2 prerequisites
 
@@ -842,12 +842,12 @@ Phase 2 must use the exact clean target ELF (expected reference hash recorded in
 
 ### Exact clean ELF identity
 
-- File: Library item \`/libnba2k20_clean_opt.so\`
+- File: Library item `/libnba2k20_clean_opt.so`
 - Size: 46,350,512 bytes
-- SHA-256: \`f0b31d2050700e3d49ba53b0c6a1ce4896137e07e77b7aeed2066ebbf1de4d09\`
+- SHA-256: `f0b31d2050700e3d49ba53b0c6a1ce4896137e07e77b7aeed2066ebbf1de4d09`
 - ELF: ELF64, little-endian, AArch64 shared object
-- Build ID: \`e8317c4f978861414000a5851641ad5543f7fc6b\`
-- SONAME: \`libnba_clean_opt.so\`
+- Build ID: `e8317c4f978861414000a5851641ad5543f7fc6b`
+- SONAME: `libnba_clean_opt.so`
 
 The SHA-256 matches the clean-library preservation reference in Section 3. The inspection was performed against a materialized working copy, not by altering the Library item.
 
@@ -857,21 +857,21 @@ The following exported functions and addresses match the exact ELF:
 
 | Symbol | Address | Static finding |
 |---|---:|---|
-| \`HUR_CalculateShotChance\` | \`0x120c478\` | Shot-chance calculation entry |
-| \`HUR_CalculateShotRoll\` | \`0x120920c\` | Native shot-roll helper |
-| \`PHY_LaunchShot\` | \`0x1354d30\` | Common launch body |
-| \`PHY_LaunchShotBalancedDiceRoll\` | \`0x1354ec0\` | 16-byte wrapper; sets flag bit 3 and branches into common launch body |
-| \`PHY_LaunchShotForceBalancedDiceRoll\` | \`0x1354ed0\` | Wrapper that sets forced make/miss flag bits before entering common launch body |
-| \`Phy_DetermineShotSimulationOutcome\` | \`0x135b550\` | Native chance-vs-roll decision and launch-outcome store |
+| `HUR_CalculateShotChance` | `0x120c478` | Shot-chance calculation entry |
+| `HUR_CalculateShotRoll` | `0x120920c` | Native shot-roll helper |
+| `PHY_LaunchShot` | `0x1354d30` | Common launch body |
+| `PHY_LaunchShotBalancedDiceRoll` | `0x1354ec0` | 16-byte wrapper; sets flag bit 3 and branches into common launch body |
+| `PHY_LaunchShotForceBalancedDiceRoll` | `0x1354ed0` | Wrapper that sets forced make/miss flag bits before entering common launch body |
+| `Phy_DetermineShotSimulationOutcome` | `0x135b550` | Native chance-vs-roll decision and launch-outcome store |
 
-Disassembly of \`Phy_DetermineShotSimulationOutcome(float, AI_NBA_ACTOR*, unsigned int)\` confirms:
+Disassembly of `Phy_DetermineShotSimulationOutcome(float, AI_NBA_ACTOR*, unsigned int)` confirms:
 
 - Flag bit 5 forces a make; flag bit 6 forces a miss.
-- If flag bit 3 is set, it calls \`HUR_CalculateShotRoll\`; otherwise it obtains a value through the game's \`VCRANDOM_GENERATOR\` and \`ComputeUniformDeviate\`.
-- The native function compares its random value with the incoming chance (\`random < chance\` is the make path).
-- It stores the resulting launch-time make/miss value at main-module base + \`0x3814f58\` (the previously identified \`0x3814bb0 + 0x3a8\` location).
+- If flag bit 3 is set, it calls `HUR_CalculateShotRoll`; otherwise it obtains a value through the game's `VCRANDOM_GENERATOR` and `ComputeUniformDeviate`.
+- The native function compares its random value with the incoming chance (`random < chance` is the make path).
+- It stores the resulting launch-time make/miss value at main-module base + `0x3814f58` (the previously identified `0x3814bb0 + 0x3a8` location).
 
-This confirms that the original game performs the random draw and decision. It also confirms why the existing plugin's probability hook matters: the current \`balanced_dice_proxy\` changes the chance argument before forwarding the call. It does not generate a second roll, but it does change the chance used by the native roll.
+This confirms that the original game performs the random draw and decision. It also confirms why the existing plugin's probability hook matters: the current `balanced_dice_proxy` changes the chance argument before forwarding the call. It does not generate a second roll, but it does change the chance used by the native roll.
 
 ### Confirmed predicted-ball simulation path
 
@@ -879,20 +879,20 @@ The following symbols and addresses match the exact ELF:
 
 | Symbol | Address | Static finding |
 |---|---:|---|
-| \`Phy_UpdateBallPhysics\` | \`0x13533fc\` | Physics update path |
-| \`Phy_UpdateBallPrediction\` | \`0x1354034\` | Advances a simulated future-ball trajectory |
-| \`Phy_ValidateBallPrediction\` | \`0x13542bc\` | Validates predicted trajectory against live ball position |
-| \`Phy_InitBallPrediction\` | \`0x1354438\` | Initializes prediction context for a ball |
-| \`PHY_IsBallPrediction\` | \`0x135441c\` | Checks active prediction context for the ball |
-| \`PHY_GetPredictedShotMade\` | \`0x135f1dc\` | Reads predicted-shot result field |
-| \`PHY_GetTotalPredictedRimBounces\` | \`0x135f1a8\` | Reads two predicted rim-bounce counters |
-| \`PHY_IsShotGoingIn\` | \`0x1356bf4\` | Transient live-ball helper; not terminal outcome |
+| `Phy_UpdateBallPhysics` | `0x13533fc` | Physics update path |
+| `Phy_UpdateBallPrediction` | `0x1354034` | Advances a simulated future-ball trajectory |
+| `Phy_ValidateBallPrediction` | `0x13542bc` | Validates predicted trajectory against live ball position |
+| `Phy_InitBallPrediction` | `0x1354438` | Initializes prediction context for a ball |
+| `PHY_IsBallPrediction` | `0x135441c` | Checks active prediction context for the ball |
+| `PHY_GetPredictedShotMade` | `0x135f1dc` | Reads predicted-shot result field |
+| `PHY_GetTotalPredictedRimBounces` | `0x135f1a8` | Reads two predicted rim-bounce counters |
+| `PHY_IsShotGoingIn` | `0x1356bf4` | Transient live-ball helper; not terminal outcome |
 
-Disassembly shows \`Phy_UpdateBallPhysics\` calls \`Phy_UpdateBallPrediction\` during physics updates. The prediction routine advances a cloned/simulated ball state, tracks future samples, and updates the predicted-shot-made field at base + \`0x3815354\` (prediction context base + \`0x2f4\`). The getter simply returns this field.
+Disassembly shows `Phy_UpdateBallPhysics` calls `Phy_UpdateBallPrediction` during physics updates. The prediction routine advances a cloned/simulated ball state, tracks future samples, and updates the predicted-shot-made field at base + `0x3815354` (prediction context base + `0x2f4`). The getter simply returns this field.
 
-**Interpretation:** \`PHY_GetPredictedShotMade\` is a candidate for the proposed early \`LIKELY MAKE / LIKELY MISS\` indicator because it reflects a ball-trajectory prediction, not the launch-time RNG value itself. Static analysis does not yet prove the precise first-valid time, reset semantics for every new shot, whether the result can be revised, or how long a prior value might remain visible. Runtime per-shot telemetry must establish those conditions before the UI treats 0 or 1 as a valid prediction. Use \`PHY_IsBallPrediction(ball)\` and the matching active ball identity as part of the validation, and preserve a neutral WAITING state when validity cannot be established.
+**Interpretation:** `PHY_GetPredictedShotMade` is a candidate for the proposed early `LIKELY MAKE / LIKELY MISS` indicator because it reflects a ball-trajectory prediction, not the launch-time RNG value itself. Static analysis does not yet prove the precise first-valid time, reset semantics for every new shot, whether the result can be revised, or how long a prior value might remain visible. Runtime per-shot telemetry must establish those conditions before the UI treats 0 or 1 as a valid prediction. Use `PHY_IsBallPrediction(ball)` and the matching active ball identity as part of the validation, and preserve a neutral WAITING state when validity cannot be established.
 
-Predicted rim-bounce counters are available at base + \`0x3815348\` and +\`0x381534c\`. They can be supporting evidence only; they do not independently prove a final rim-contact miss.
+Predicted rim-bounce counters are available at base + `0x3815348` and +`0x381534c`. They can be supporting evidence only; they do not independently prove a final rim-contact miss.
 
 ### Confirmed shot event and physical-contact candidates
 
@@ -900,18 +900,18 @@ These exported event functions exist in the target ELF:
 
 | Symbol | Address | Intended role to validate |
 |---|---:|---|
-| \`EVT_ShotMade\` | \`0x11e8034\` | Candidate authoritative made-shot event |
-| \`EVT_ShotMissed\` | \`0x1124294\` | Candidate authoritative missed-shot event |
-| \`EVT_BallStruckRim\` | \`0x11e5010\` | Rim-contact event |
-| \`EVT_BallHitBackboard\` | \`0x11e4cd4\` | Backboard-contact event |
-| \`History_HandleBallHitRimEvent\` | \`0x14b24a4\` | Records rim contact in history |
-| \`History_HandleBallHitBackboardEvent\` | \`0x14b2568\` | Records backboard contact in history |
+| `EVT_ShotMade` | `0x11e8034` | Candidate authoritative made-shot event |
+| `EVT_ShotMissed` | `0x1124294` | Candidate authoritative missed-shot event |
+| `EVT_BallStruckRim` | `0x11e5010` | Rim-contact event |
+| `EVT_BallHitBackboard` | `0x11e4cd4` | Backboard-contact event |
+| `History_HandleBallHitRimEvent` | `0x14b24a4` | Records rim contact in history |
+| `History_HandleBallHitBackboardEvent` | `0x14b2568` | Records backboard contact in history |
 
 Additional ball counters verified from disassembly:
 
-- Current backboard bounce count reads from \`AI_BALL + 0x1b0\` via the ball-pointer global at main-module base + \`0x25eddf0\`.
-- Current rim bounce count is read from \`AI_BALL + 0x1c8\` by the ShotOutcomeType condition helper.
-- \`PHY_IsShotGoingIn\` and \`DirectorCondition_ShotOutcomeType_WillMakeBasket\` depend on live-ball state and must not be used alone as the terminal result.
+- Current backboard bounce count reads from `AI_BALL + 0x1b0` via the ball-pointer global at main-module base + `0x25eddf0`.
+- Current rim bounce count is read from `AI_BALL + 0x1c8` by the ShotOutcomeType condition helper.
+- `PHY_IsShotGoingIn` and `DirectorCondition_ShotOutcomeType_WillMakeBasket` depend on live-ball state and must not be used alone as the terminal result.
 
 The shot-made/missed and collision event addresses are **candidate hooks**, not yet proven to fire in the exact desired order for every jumpshot. Runtime logging must verify one per-shot association and ensure that a collision does not trigger SFX before the terminal event.
 
@@ -919,23 +919,23 @@ The shot-made/missed and collision event addresses are **candidate hooks**, not 
 
 The target contains:
 
-- \`ShotOutcomePhysics_GetShotPhysics(HISTORY_EVENT const*)\` at \`0x14ead98\`.
-- The function returns an address based on the physics-outcome data area at \`0x28f0164\`, with a +4-byte adjustment in the returned pointer.
+- `ShotOutcomePhysics_GetShotPhysics(HISTORY_EVENT const*)` at `0x14ead98`.
+- The function returns an address based on the physics-outcome data area at `0x28f0164`, with a +4-byte adjustment in the returned pointer.
 - Named Director condition accessors read fields relative to the pointer returned by this function. Confirmed accessor field offsets are:
 
 | Accessor | Returned-structure offset |
 |---|---:|
-| \`DirectorCondition_ShotPhysicsType_RimWasHit\` | \`+0x04\` |
-| \`DirectorCondition_ShotPhysicsType_BigBounce\` | \`+0x10\` |
-| \`DirectorCondition_ShotPhysicsType_AirBall\` | \`+0x14\` |
-| \`DirectorCondition_ShotPhysicsType_Swish\` | \`+0x18\` |
-| \`DirectorCondition_ShotPhysicsType_RightThrough\` | \`+0x1c\` |
-| \`DirectorCondition_ShotPhysicsType_HitBackboardFirst\` | \`+0x20\` |
-| \`DirectorCondition_ShotPhysicsType_HitBackboard\` | \`+0x24\` |
+| `DirectorCondition_ShotPhysicsType_RimWasHit` | `+0x04` |
+| `DirectorCondition_ShotPhysicsType_BigBounce` | `+0x10` |
+| `DirectorCondition_ShotPhysicsType_AirBall` | `+0x14` |
+| `DirectorCondition_ShotPhysicsType_Swish` | `+0x18` |
+| `DirectorCondition_ShotPhysicsType_RightThrough` | `+0x1c` |
+| `DirectorCondition_ShotPhysicsType_HitBackboardFirst` | `+0x20` |
+| `DirectorCondition_ShotPhysicsType_HitBackboard` | `+0x24` |
 
-The accessor symbols themselves are confirmed at \`0x1c62b00\`, \`0x1c62b24\`, \`0x1c62b40\`, \`0x1c62b5c\`, \`0x1c62b78\`, \`0x1c62bb0\`, and \`0x1c62b94\`, respectively.
+The accessor symbols themselves are confirmed at `0x1c62b00`, `0x1c62b24`, `0x1c62b40`, `0x1c62b5c`, `0x1c62b78`, `0x1c62bb0`, and `0x1c62b94`, respectively.
 
-**Correction to the earlier raw-global-offset notes:** do not interpret the original absolute addresses \`0x28f0178\`–\`0x28f0188\` as the respective AirBall/Swish/RightThrough/HitBackboard fields without accounting for the returned-pointer +4 adjustment. Use the named accessors or offsets relative to the returned structure pointer; do not hard-code the earlier raw absolute field addresses.
+**Correction to the earlier raw-global-offset notes:** do not interpret the original absolute addresses `0x28f0178`–`0x28f0188` as the respective AirBall/Swish/RightThrough/HitBackboard fields without accounting for the returned-pointer +4 adjustment. Use the named accessors or offsets relative to the returned structure pointer; do not hard-code the earlier raw absolute field addresses.
 
 The function constructs its data by traversing history events. This supports using the physics record after the relevant shot-history events are populated, but does not establish when those fields are ready during live play. Confirm availability at the made/missed event before using them for sound classification.
 
@@ -954,10 +954,10 @@ Next phase should be read-only runtime telemetry using a separate diagnostic can
 
 ### Isolated branch and protected baseline
 
-- Diagnostic branch: \`diag/v96-shot-prediction-telemetry\`
-- Branch head / build source commit: \`50820747860889d7189ea2ad6e29d33bec4584b1\`
-- Branch was created from the v95.3 working source commit \`8708de91d919e70cd67f823d0138f038faf2644c\`.
-- Source files changed on the diagnostic branch: \`src/shotmeter_dobby_v91_selectable.cpp\`, \`CMakeLists.txt\`, and the branch's \`.github/workflows/pot-mod-main-elf-injection.yml\`.
+- Diagnostic branch: `diag/v96-shot-prediction-telemetry`
+- Branch head / build source commit: `50820747860889d7189ea2ad6e29d33bec4584b1`
+- Branch was created from the v95.3 working source commit `8708de91d919e70cd67f823d0138f038faf2644c`.
+- Source files changed on the diagnostic branch: `src/shotmeter_dobby_v91_selectable.cpp`, `CMakeLists.txt`, and the branch's `.github/workflows/pot-mod-main-elf-injection.yml`.
 - The v95.3 working branch/backup was not changed. v95.4 was not changed.
 - No new shot/miss SFX playback, prediction UI, or terminal feedback was implemented in this candidate. It records evidence only.
 
@@ -967,56 +967,56 @@ All diagnostic hooks are Dobby hooks installed by the existing plugin. The origi
 
 | Event code in CSV | Probe | What it records |
 |---:|---|---|
-| 1 | Existing \`PHY_LaunchShotBalancedDiceRoll\` proxy | Actor/ball pointers, shot type, timing, bank-shot flag, incoming chance and chance passed to the original function |
-| 2 | Existing \`EVT_UserShotReleased\` proxy | Release actor, timing, and event floats |
-| 3 | \`Phy_UpdateBallPrediction\` | After the original prediction update, whether the current ball is an active prediction and the value returned by \`PHY_GetPredictedShotMade\`; first/change samples and periodic samples |
-| 4 | \`EVT_ShotMade\` | Candidate final made event and current ball bounce counts |
-| 5 | \`EVT_ShotMissed\` | Candidate final missed event and current ball bounce counts |
-| 6 | \`EVT_BallStruckRim\` | Rim-contact event and ball pointer/count snapshot |
-| 7 | \`EVT_BallHitBackboard\` | Backboard-contact event and ball pointer/count snapshot |
-| 8 | \`ShotOutcomePhysics_GetShotPhysics\` | Pointer-relative RimWasHit, BigBounce, AirBall, Swish, RightThrough, HitBackboardFirst, and HitBackboard values when this accessor is called |
+| 1 | Existing `PHY_LaunchShotBalancedDiceRoll` proxy | Actor/ball pointers, shot type, timing, bank-shot flag, incoming chance and chance passed to the original function |
+| 2 | Existing `EVT_UserShotReleased` proxy | Release actor, timing, and event floats |
+| 3 | `Phy_UpdateBallPrediction` | After the original prediction update, whether the current ball is an active prediction and the value returned by `PHY_GetPredictedShotMade`; first/change samples and periodic samples |
+| 4 | `EVT_ShotMade` | Candidate final made event and current ball bounce counts |
+| 5 | `EVT_ShotMissed` | Candidate final missed event and current ball bounce counts |
+| 6 | `EVT_BallStruckRim` | Rim-contact event and ball pointer/count snapshot |
+| 7 | `EVT_BallHitBackboard` | Backboard-contact event and ball pointer/count snapshot |
+| 8 | `ShotOutcomePhysics_GetShotPhysics` | Pointer-relative RimWasHit, BigBounce, AirBall, Swish, RightThrough, HitBackboardFirst, and HitBackboard values when this accessor is called |
 
 The new hook candidates are guarded by four-instruction fingerprints derived from the verified clean ELF. The prediction getter helpers are fingerprint-checked before being called. If a target fingerprint does not match, that hook is skipped rather than patched.
 
 ### CSV output
 
-- Output path: \`/storage/emulated/0/Android/data/com.t2ksports.nba2k20and/files/POT_MOD_SHOT_DIAG.csv\`
+- Output path: `/storage/emulated/0/Android/data/com.t2ksports.nba2k20and/files/POT_MOD_SHOT_DIAG.csv`
 - The callbacks publish fixed-size records to a bounded 512-record ring; a separate worker writes the CSV outside the game callbacks.
 - Rows include a diagnostic shot ID and actor/ball pointer values to help associate launch, prediction, contact, and terminal events.
 - The event-code mapping is shown in the table above.
-- The CSV is intended to be retrieved with MT Manager from the app's \`Android/data/com.t2ksports.nba2k20and/files/\` folder after gameplay.
+- The CSV is intended to be retrieved with MT Manager from the app's `Android/data/com.t2ksports.nba2k20and/files/` folder after gameplay.
 - If the app-specific external folder cannot be opened by the process, the writer logs an open failure to Android logcat; file output still needs on-device confirmation.
 
 ### Build and artifact verification
 
-- GitHub Actions run: \`48442742961\` — **completed successfully**.
+- GitHub Actions run: `48442742961` — **completed successfully**.
 - Run URL: https://github.com/Sampota/nba2k20-android-ndk-smoke/actions/runs/48442742961
-- Diagnostic artifact ID: \`16353060725\`
-- Artifact: \`pot-mod-v96-shot-prediction-read-only-diagnostic-arm64\`
-- GitHub artifact ZIP size: 437,035 bytes; SHA-256: \`af2b44f7f3f64aebb21649c1e9ad3caf766df853cf7ffd2c4cb68ca0d59c5f38\`
-- Extracted plugin: \`libshotmeter-v95-diag.so\`; 1,446,264 bytes.
-- Plugin SHA-256: \`32137420c97af5098d9a9e7797b8bdabbc2e4fb31e229a19353e790c9e1ade5a\`.
+- Diagnostic artifact ID: `16353060725`
+- Artifact: `pot-mod-v96-shot-prediction-read-only-diagnostic-arm64`
+- GitHub artifact ZIP size: 437,035 bytes; SHA-256: `af2b44f7f3f64aebb21649c1e9ad3caf766df853cf7ffd2c4cb68ca0d59c5f38`
+- Extracted plugin: `libshotmeter-v95-diag.so`; 1,446,264 bytes.
+- Plugin SHA-256: `32137420c97af5098d9a9e7797b8bdabbc2e4fb31e229a19353e790c9e1ade5a`.
 - ELF: 64-bit little-endian AArch64 shared object; Android API floor 21; NDK 30.0.16248370.
-- SONAME: \`libshotmeter.so\`.
-- Required exports verified: \`Shotmeter_GetApi\`, \`Agent_OnAttach\`, \`Agent_OnUnload\`, \`JNI_OnLoad\`, \`shotmeter_plugin_set_selection\`.
-- \`DobbyHook\` is a local symbol in the plugin. Dynamic dependencies contain Android system libraries and \`libc++_shared.so\`, but no separate Dobby shared library.
+- SONAME: `libshotmeter.so`.
+- Required exports verified: `Shotmeter_GetApi`, `Agent_OnAttach`, `Agent_OnUnload`, `JNI_OnLoad`, `shotmeter_plugin_set_selection`.
+- `DobbyHook` is a local symbol in the plugin. Dynamic dependencies contain Android system libraries and `libc++_shared.so`, but no separate Dobby shared library.
 - Static checks and ZIP integrity passed.
 
 ### MT Manager plugin-only replacement package
 
 A convenience ZIP was created with exactly one file at the normal APK path:
 
-- Package: \`POT_MOD_v96_READ_ONLY_SHOT_DIAGNOSTIC_PLUGIN_ONLY.zip\`
-- Internal path: \`lib/arm64-v8a/libshotmeter.so\`
+- Package: `POT_MOD_v96_READ_ONLY_SHOT_DIAGNOSTIC_PLUGIN_ONLY.zip`
+- Internal path: `lib/arm64-v8a/libshotmeter.so`
 - ZIP size: 437,035 bytes.
-- ZIP SHA-256: \`da0e1806b36333e215ae5136c23154b093983fecb3595f68526e5f5837ee17d3\`.
-- The packaged \`libshotmeter.so\` is byte-identical to the CI plugin output.
+- ZIP SHA-256: `da0e1806b36333e215ae5136c23154b093983fecb3595f68526e5f5837ee17d3`.
+- The packaged `libshotmeter.so` is byte-identical to the CI plugin output.
 
-Use only as a temporary replacement of \`lib/arm64-v8a/libshotmeter.so\` in a **copy** of the user's already-working v95.3 APK. Keep the v95.3 patched \`libnba2k20_clean_opt.so\` unchanged. Do not add a third library and do not install this diagnostic plugin as a permanent production build.
+Use only as a temporary replacement of `lib/arm64-v8a/libshotmeter.so` in a **copy** of the user's already-working v95.3 APK. Keep the v95.3 patched `libnba2k20_clean_opt.so` unchanged. Do not add a third library and do not install this diagnostic plugin as a permanent production build.
 
 ### Probability behavior carried forward without alteration
 
-This diagnostic candidate intentionally retains the v95.3 source's existing \`balanced_dice_proxy\` and probability mapping unchanged. Therefore:
+This diagnostic candidate intentionally retains the v95.3 source's existing `balanced_dice_proxy` and probability mapping unchanged. Therefore:
 - It does not generate a second RNG roll.
 - It logs original and applied chance values for analysis.
 - It retains the inherited mapping, including Excellent = 97% in the current source; it does **not** implement the newer 100% Excellent target.
